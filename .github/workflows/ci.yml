@@ -21,6 +21,17 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Verify Unix LF Line Endings (0 CRLF Gate)
+        run: |
+          python3 -c '
+          import subprocess
+          BIN = (".ttf", ".otf", ".woff", ".png", ".zip")
+          files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          bad = [f for f in files if f != "anki" and not f.lower().endswith(BIN) and b"\r\n" in open(f, "rb").read()]
+          assert not bad, f"CRLF detected in: {bad}"
+          print(f"[PASS] 0 CRLF across {len(files)} tracked entries")
+          '
+
       - name: Verify Card Renderer Gates (ES5, Unit Tests & MathJax Bundle)
         run: |
           npm ci
@@ -59,9 +70,12 @@ jobs:
           readelf -h build/kanki-armel > build/telemetry/readelf_h.txt
           readelf -A build/kanki-armel > build/telemetry/readelf_A.txt
 
-      - name: Upload Binary Artifact (kanki-armel)
+      - name: Upload Binary & Lockfile Artifact (kanki-armel)
         uses: actions/upload-artifact@v4
         with:
           name: kanki-armel
-          path: build/kanki-armel
+          path: |
+            build/kanki-armel
+            build/Cargo.lock
+            build/telemetry/
           if-no-files-found: error

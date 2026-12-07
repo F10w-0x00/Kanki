@@ -23,7 +23,6 @@ fn main() {
         println!("cargo:rustc-link-lib=pthread");
         println!("cargo:rustc-link-lib=dl");
         println!("cargo:rustc-link-lib=m");
-        println!("cargo:rustc-link-lib=z");
 
         // 3. Linker flags for armel & Kindle OS 3.0.35 kernel
         println!("cargo:rustc-link-arg=-no-pie");
