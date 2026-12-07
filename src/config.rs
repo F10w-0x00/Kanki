@@ -268,10 +268,10 @@ impl AppConfig {
     }
 }
 
-/// Strip CR/LF control characters from INI values so untrusted server headers
+/// Strip CR/LF/NUL control characters from INI values so untrusted server headers
 /// (e.g. redirected sync `Location:` URLs) can never inject extra keys or sections.
 pub fn sanitize_ini_value(val: &str) -> String {
-    val.replace(['\r', '\n'], "").trim().to_string()
+    val.replace(['\r', '\n', '\0'], "").trim().to_string()
 }
 
 /// Verify the device RTC is at or after the Unix epoch (1970-01-01 UTC).
@@ -935,7 +935,7 @@ mod tests {
     fn serialize_ini_strips_cr_lf_injection() {
         let mut cfg = AppConfig::default_at(PathBuf::from("test_sanitize.ini"));
         cfg.collection_dir = "/mnt/us/anki_data\r\n[Evil]\n".to_string();
-        cfg.hkey = "tok123\nfont_size_px=99".to_string();
+        cfg.hkey = "tok123\0\nfont_size_px=99".to_string();
         cfg.sync_server = "https://sync.example.com/\r\nhkey=hijacked".to_string();
         cfg.sync_endpoint_cache = "https://sync11.ankiweb.net/\r\ncollection_dir=/tmp".to_string();
         cfg.font_sans_path = "user_fonts/MySans.ttf\nlanguage=zh".to_string();
@@ -944,10 +944,28 @@ mod tests {
         // Every non-empty line must be either [General] or one of the 9 legitimate keys
         let lines: Vec<&str> = ini.lines().collect();
         assert_eq!(lines.len(), 10, "injected newlines must not create extra INI lines");
-        assert!(!ini.contains("[Evil]"));
+        assert!(!ini.contains('\r'), "CR characters must be stripped from INI");
+        assert!(!ini.contains('\0'), "NUL characters must be stripped from INI");
+        assert_eq!(lines[0], "[General]");
+        assert_eq!(lines[1], "collection_dir=/mnt/us/anki_data[Evil]");
+        assert!(
+            !lines.iter().any(|l| l.trim_start().starts_with("[Evil]")),
+            "injected section header must never appear on its own INI line"
+        );
+        assert!(
+            !lines.iter().any(|l| {
+                l.starts_with("font_size_px=99")
+                    || l.starts_with("hkey=hijacked")
+                    || l.starts_with("collection_dir=/tmp")
+                    || l.starts_with("language=zh")
+            }),
+            "injected keys must never appear as standalone INI lines"
+        );
 
         let mut parsed = AppConfig::default_at(PathBuf::from("test_sanitize.ini"));
         parsed.parse_ini_str(&ini);
+        assert_eq!(parsed.collection_dir, "/mnt/us/anki_data[Evil]");
+        assert_eq!(parsed.hkey, "tok123font_size_px=99");
         assert_eq!(parsed.language, UiLang::En);
         assert_eq!(parsed.font_size_px, DEFAULT_FONT_SIZE_PX);
         assert_eq!(
