@@ -357,8 +357,8 @@ pub fn read_ttf_family_name(path: &Path) -> Option<String> {
     let count = u16::from_be_bytes([tbl[2], tbl[3]]) as usize;
     let str_off = u16::from_be_bytes([tbl[4], tbl[5]]) as usize;
 
-    let mut typo_fam: Option<String> = None;
-    let mut legacy_fam: Option<String> = None;
+    let mut typo_fam: Option<(String, bool)> = None;
+    let mut legacy_fam: Option<(String, bool)> = None;
     for i in 0..count {
         let rec = 6 + i * 12;
         if rec + 12 > tbl.len() {
@@ -396,13 +396,27 @@ pub fn read_ttf_family_name(path: &Path) -> Option<String> {
         if trimmed.is_empty() {
             continue;
         }
-        if nid == 16 && typo_fam.is_none() {
-            typo_fam = Some(trimmed);
-        } else if nid == 1 && legacy_fam.is_none() {
-            legacy_fam = Some(trimmed);
+        // Prefer Windows UTF-16BE (pid=3) over earlier Mac (pid=1) records to avoid CJK mojibake
+        let is_win_utf16 = pid == 3;
+        if nid == 16 {
+            let replace = match &typo_fam {
+                None => true,
+                Some((_, prev_win)) => is_win_utf16 && !*prev_win,
+            };
+            if replace {
+                typo_fam = Some((trimmed, is_win_utf16));
+            }
+        } else if nid == 1 {
+            let replace = match &legacy_fam {
+                None => true,
+                Some((_, prev_win)) => is_win_utf16 && !*prev_win,
+            };
+            if replace {
+                legacy_fam = Some((trimmed, is_win_utf16));
+            }
         }
     }
-    typo_fam.or(legacy_fam)
+    typo_fam.or(legacy_fam).map(|(name, _)| name)
 }
 
 fn is_fontconfig_font(path: &Path) -> bool {
@@ -747,6 +761,57 @@ mod tests {
             read_ttf_family_name(&plex).as_deref(),
             Some("IBM Plex Sans")
         );
+    }
+
+    #[test]
+    fn read_ttf_family_name_prefers_windows_utf16be_over_mac_record() {
+        let dir = std::env::temp_dir().join(format!("kanki_ttf_pid3_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let font_path = dir.join("cjk_dual.ttf");
+
+        let mac_bytes: &[u8] = &[0xCB, 0xCE, 0xCC, 0xE5];
+        let win_bytes: Vec<u8> = "宋体"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+
+        let str_off: u16 = 6 + 2 * 12;
+        let mut name_tbl = Vec::new();
+        name_tbl.extend_from_slice(&0u16.to_be_bytes()); // format
+        name_tbl.extend_from_slice(&2u16.to_be_bytes()); // count
+        name_tbl.extend_from_slice(&str_off.to_be_bytes());
+        // Record 0: Mac (pid=1) sorted before Windows (pid=3)
+        name_tbl.extend_from_slice(&1u16.to_be_bytes()); // pid=1
+        name_tbl.extend_from_slice(&0u16.to_be_bytes()); // eid=0
+        name_tbl.extend_from_slice(&0u16.to_be_bytes()); // lid=0
+        name_tbl.extend_from_slice(&1u16.to_be_bytes()); // nid=1
+        name_tbl.extend_from_slice(&(mac_bytes.len() as u16).to_be_bytes());
+        name_tbl.extend_from_slice(&0u16.to_be_bytes());
+        // Record 1: Windows UTF-16BE (pid=3)
+        name_tbl.extend_from_slice(&3u16.to_be_bytes()); // pid=3
+        name_tbl.extend_from_slice(&1u16.to_be_bytes()); // eid=1
+        name_tbl.extend_from_slice(&0x0804u16.to_be_bytes()); // lid=zh-CN
+        name_tbl.extend_from_slice(&1u16.to_be_bytes()); // nid=1
+        name_tbl.extend_from_slice(&(win_bytes.len() as u16).to_be_bytes());
+        name_tbl.extend_from_slice(&(mac_bytes.len() as u16).to_be_bytes());
+        name_tbl.extend_from_slice(mac_bytes);
+        name_tbl.extend_from_slice(&win_bytes);
+
+        let mut sfnt = Vec::new();
+        sfnt.extend_from_slice(b"\x00\x01\x00\x00");
+        sfnt.extend_from_slice(&1u16.to_be_bytes());
+        sfnt.extend_from_slice(&[0u8; 6]);
+        sfnt.extend_from_slice(b"name");
+        sfnt.extend_from_slice(&0u32.to_be_bytes());
+        sfnt.extend_from_slice(&28u32.to_be_bytes());
+        sfnt.extend_from_slice(&(name_tbl.len() as u32).to_be_bytes());
+        sfnt.extend_from_slice(&name_tbl);
+
+        fs::write(&font_path, &sfnt).unwrap();
+        assert_eq!(read_ttf_family_name(&font_path).as_deref(), Some("宋体"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
