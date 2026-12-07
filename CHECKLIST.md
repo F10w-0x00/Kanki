@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 7 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 8 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **12** | **12 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **13** | **13 / 39** |
 
 ---
 
@@ -102,7 +102,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/anki/mod.rs`, `src/anki/sync.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit/integration test using a file-backed SQLite DB verifies `collection.anki2-wal` is 0 bytes (or absent) immediately after `rate_card()`, `undo()`, `bury_current()`, and `suspend_current()`, and tests that a locked reader triggers an explicit `Err` from `wal_checkpoint()`.
 
-- [ ] **P0-2: Add POSIX signal handling (`SIGTERM`/`SIGINT`/`SIGHUP`) & Kindle `powerd`/`volumd` LIPC sleep/USB listeners**
+- [x] **P0-2: Add POSIX signal handling (`SIGTERM`/`SIGINT`/`SIGHUP`) & Kindle `powerd`/`volumd` LIPC sleep/USB listeners**
   - **Scope**: Register async-signal-safe self-pipe handlers for `SIGTERM`, `SIGINT`, and `SIGHUP` integrated into the GLib main loop (`g_io_add_watch`) to run verified WAL checkpoint + `close_collection()` + clean exit. Add a lightweight Kindle LIPC event watcher (`lipc-wait-event` or `liblipc` subscription when present on device) for `com.lab126.powerd` (`goingToScreenSaver`, `suspending`, `outOfScreenSaver`) and `com.lab126.volumd` (`userstoreUnmounting`, `userstoreMounted`) to checkpoint and close `collection.anki2` prior to sleep/USB export and transparently reopen on wake.
   - **Targets**: `src/ui/mod.rs`, `src/ui/eink.rs`, `src/anki/mod.rs`, `src/ffi/{gtk,eink}.rs`
   - **Acceptance Criteria**: Host test sends `SIGTERM`/`SIGINT` to a test harness and verifies clean DB close & 0-byte WAL; on-device verification confirms closing magnetic cover or plugging USB logs checkpoint + close and leaves 0-byte `-wal` on `/mnt/us`.

@@ -1,11 +1,95 @@
 //! Kindle PW3 Hardware Integration:
 //! - Native Lab126 LIPC virtual keyboard (com.lab126.keyboard open/close)
 //! - Hardware GC16 full-screen e-ink refresh (/usr/sbin/eips -f "" with safe fallback)
+//! - Background LIPC powerd/volumd lifecycle watchers (sleep/wake & USB unmount/mount)
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::thread;
 
+use crate::logic::{parse_lipc_lifecycle_event, DeviceLifecycleEvent};
 use crate::posix::spawn_detached_quiet;
 
 pub const APP_ID: &str = "com.kanki.app";
+
+pub struct LipcWatcher {
+    children: Vec<Child>,
+}
+
+impl LipcWatcher {
+    pub fn stop(&mut self) {
+        for child in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.children.clear();
+    }
+}
+
+impl Drop for LipcWatcher {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Start background `lipc-wait-event` watchers for Kindle sleep/screensaver (`powerd`)
+/// and USB mass-storage export (`volumd`) when running on a Kindle device.
+pub fn start_lifecycle_watchers<F>(on_event: F) -> LipcWatcher
+where
+    F: Fn(DeviceLifecycleEvent) + Send + Sync + 'static,
+{
+    let mut children = Vec::new();
+    if !Path::new("/usr/bin/lipc-wait-event").exists() {
+        return LipcWatcher { children };
+    }
+
+    let callback: Arc<dyn Fn(DeviceLifecycleEvent) + Send + Sync> = Arc::new(on_event);
+    let specs = [
+        (
+            "com.lab126.powerd",
+            "goingToScreenSaver,suspending,outOfScreenSaver",
+        ),
+        (
+            "com.lab126.volumd",
+            "userstoreUnmounting,userstoreMounted",
+        ),
+    ];
+
+    for (source, events) in specs {
+        match Command::new("/usr/bin/lipc-wait-event")
+            .args(["-m", source, events])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                let stdout = child.stdout.take();
+                children.push(child);
+                if let Some(out) = stdout {
+                    let cb = Arc::clone(&callback);
+                    let src_name = source.to_string();
+                    thread::spawn(move || {
+                        println!("[LIPC] Listening for {} ({})", src_name, events);
+                        let reader = BufReader::new(out);
+                        for line in reader.lines().map_while(Result::ok) {
+                            if let Some(ev) = parse_lipc_lifecycle_event(&line) {
+                                println!("[LIPC] Event from {}: {:?} ({})", src_name, ev, line.trim());
+                                cb(ev);
+                            }
+                        }
+                    });
+                }
+            }
+            Err(e) => {
+                eprintln!("[LIPC] Warning: failed to spawn watcher for {}: {}", source, e);
+            }
+        }
+    }
+
+    LipcWatcher { children }
+}
 
 pub fn open_keyboard() {
     if !Path::new("/usr/bin/lipc-set-prop").exists() {

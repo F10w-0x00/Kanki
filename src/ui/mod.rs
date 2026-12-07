@@ -9,10 +9,12 @@ pub mod settings_view;
 pub mod theme;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Mutex, OnceLock};
 
 use anki::scheduler::answering::Rating;
 
@@ -28,7 +30,7 @@ use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
-use crate::logic::CardGesture;
+use crate::logic::{CardGesture, DeviceLifecycleEvent};
 use crate::ui::deck_view::{DeckAction, DeckView};
 use crate::ui::review_view::{exec_card_script, ReviewAction, ReviewStage, ReviewView};
 use crate::ui::settings_view::{SettingsAction, SettingsView};
@@ -50,6 +52,8 @@ const RESP_FULL_DOWNLOAD: i32 = 10;
 const RESP_FULL_UPLOAD: i32 = 11;
 
 static LAST_CARD_TOKEN: AtomicU64 = AtomicU64::new(0);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static LIFECYCLE_EVENTS: OnceLock<Mutex<VecDeque<DeviceLifecycleEvent>>> = OnceLock::new();
 
 struct ChoiceDialogState {
     dialog: *mut GtkWidget,
@@ -88,6 +92,10 @@ struct AppController {
     login_rx: Option<Receiver<LoginOutcome>>,
     banner_clear_timer: Option<guint>,
     review_notice_timer: Option<guint>,
+    signal_pipe_fd: Option<i32>,
+    signal_watch_id: Option<guint>,
+    lipc_watcher: Option<eink::LipcWatcher>,
+    storage_suspended: bool,
 }
 
 fn with_app<F, R>(f: F) -> Option<R>
@@ -253,6 +261,10 @@ pub fn run_application() {
                 login_rx: None,
                 banner_clear_timer: None,
                 review_notice_timer: None,
+                signal_pipe_fd: None,
+                signal_watch_id: None,
+                lipc_watcher: None,
+                storage_suspended: false,
             });
         });
 
@@ -277,10 +289,35 @@ pub fn run_application() {
             println!("[HOST] Exited cleanly after pre-1970 RTC guard.");
             return;
         }
+        // Register POSIX SIGTERM/SIGINT/SIGHUP self-pipe into GLib main loop
+        match crate::posix::init_signal_pipe() {
+            Ok(sig_fd) => {
+                let ch = g_io_channel_unix_new(sig_fd);
+                if !ch.is_null() {
+                    let watch_id =
+                        g_io_add_watch(ch, G_IO_IN, on_signal_pipe_ready, ptr::null_mut());
+                    g_io_channel_unref(ch);
+                    with_app(|app| {
+                        app.signal_pipe_fd = Some(sig_fd);
+                        app.signal_watch_id = Some(watch_id);
+                    });
+                    println!("[HOST] POSIX signal self-pipe attached to GLib loop (fd={}).", sig_fd);
+                }
+            }
+            Err(e) => eprintln!("[HOST] Warning: {}", e),
+        }
+
+        // Start Kindle LIPC powerd/volumd sleep & USB unmount watchers (no-op off-device)
+        let watcher = eink::start_lifecycle_watchers(push_lifecycle_event);
+        with_app(|app| {
+            app.lipc_watcher = Some(watcher);
+        });
+
         // Clean cold-start GC16 flash after Xorg settles initial Deck Browser (avoids EPDC collision)
         schedule_clean_refresh(450);
         println!("[HOST] Native GTK2/Cairo window shown. Entering gtk_main()...");
         gtk_main();
+        shutdown_cleanly();
         println!("[HOST] Cleanly exited gtk_main().");
     }
 }
@@ -491,13 +528,7 @@ fn handle_deck_action(action: DeckAction) {
     match action {
         DeckAction::None => {}
         DeckAction::RefreshScreen => eink::trigger_full_refresh(),
-        DeckAction::ExitApp => {
-            with_app(|app| {
-                unsafe { app.review_view.timer.hide() };
-                app.anki.close_collection();
-                unsafe { gtk_main_quit() };
-            });
-        }
+        DeckAction::ExitApp => shutdown_cleanly(),
         DeckAction::OpenSettings => open_settings_page(PAGE_DECKS, None),
         DeckAction::Sync => start_collection_sync(SyncMode::Normal),
         DeckAction::PrevPage => {
@@ -980,13 +1011,164 @@ unsafe fn run_choice_dialog(
 // GTK2 / GLib / WebKitGTK C Callbacks
 // ============================================================================
 
-unsafe extern "C" fn on_window_destroy(_w: *mut GtkWidget, _data: gpointer) {
+fn push_lifecycle_event(ev: DeviceLifecycleEvent) {
+    let q = LIFECYCLE_EVENTS.get_or_init(|| Mutex::new(VecDeque::new()));
+    if let Ok(mut guard) = q.lock() {
+        guard.push_back(ev);
+    }
+    unsafe {
+        g_idle_add(on_lifecycle_event_idle, ptr::null_mut());
+    }
+}
+
+fn shutdown_cleanly() {
+    if SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
     eink::close_keyboard();
-    with_app(|app| {
-        app.review_view.timer.hide();
-        app.anki.close_collection();
-    });
-    gtk_main_quit();
+    let watcher = with_app(|app| {
+        unsafe {
+            app.review_view.timer.hide();
+            if let Some(id) = app.pending_refresh_timer.take() {
+                g_source_remove(id);
+            }
+            if let Some(id) = app.banner_clear_timer.take() {
+                g_source_remove(id);
+            }
+            if let Some(id) = app.review_notice_timer.take() {
+                g_source_remove(id);
+            }
+            if let Some(id) = app.signal_watch_id.take() {
+                g_source_remove(id);
+            }
+        }
+        if app.anki.is_open() {
+            if let Err(e) = app.anki.wal_checkpoint() {
+                eprintln!("[ANKI] ERROR WAL checkpoint during shutdown: {}", e);
+            }
+            app.anki.close_collection();
+        }
+        app.signal_pipe_fd = None;
+        app.lipc_watcher.take()
+    })
+    .flatten();
+    if let Some(mut w) = watcher {
+        w.stop();
+    }
+    crate::posix::close_signal_pipe();
+    unsafe { gtk_main_quit() };
+}
+
+unsafe extern "C" fn on_signal_pipe_ready(
+    _source: *mut GIOChannel,
+    _cond: GIOCondition,
+    _data: gpointer,
+) -> gboolean {
+    let fd = with_app(|app| {
+        app.signal_watch_id = None;
+        app.signal_pipe_fd
+    })
+    .flatten();
+    let sig = fd.map(crate::posix::drain_signal_pipe).unwrap_or(0);
+    println!(
+        "[SIGNAL] Received {} (sig={}); checkpointing DB and exiting cleanly...",
+        crate::posix::signal_name(sig),
+        sig
+    );
+    shutdown_cleanly();
+    FALSE
+}
+
+unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
+    let events: Vec<DeviceLifecycleEvent> = LIFECYCLE_EVENTS
+        .get_or_init(|| Mutex::new(VecDeque::new()))
+        .lock()
+        .map(|mut q| q.drain(..).collect())
+        .unwrap_or_default();
+
+    for ev in events {
+        match ev {
+            DeviceLifecycleEvent::SuspendStorage => {
+                with_app(|app| {
+                    unsafe { app.review_view.timer.hide() };
+                    if app.anki.is_open() {
+                        println!(
+                            "[LIFECYCLE] Suspending storage (sleep/USB): checkpointing & closing DB..."
+                        );
+                        if let Err(e) = app.anki.wal_checkpoint() {
+                            eprintln!("[LIFECYCLE] ERROR WAL checkpoint before suspend: {}", e);
+                        }
+                        app.anki.close_collection();
+                        app.storage_suspended = true;
+                    }
+                });
+            }
+            DeviceLifecycleEvent::ResumeStorage => {
+                let resume_adv = with_app(|app| {
+                    if !app.storage_suspended || app.anki.is_open() || app.sync_rx.is_some() {
+                        return None;
+                    }
+                    let (col_path, media_dir, media_db) =
+                        app.config.get_resolved_collection_paths();
+                    if !col_path.exists() {
+                        println!(
+                            "[LIFECYCLE] Storage resumed, collection not yet present at {:?}",
+                            col_path
+                        );
+                        return None;
+                    }
+                    println!("[LIFECYCLE] Storage resumed: reopening {:?}...", col_path);
+                    match app.anki.open_collection(&col_path, &media_dir, &media_db) {
+                        Ok(()) => {
+                            app.storage_suspended = false;
+                            if let Ok(data) = app.anki.get_deck_list_data() {
+                                app.deck_view.state.set_data(
+                                    data.decks,
+                                    data.total_due,
+                                    data.studied_today,
+                                );
+                            }
+                            let on_review = unsafe {
+                                app.deck_view.queue_redraw_all();
+                                gtk_notebook_get_current_page(app.notebook) == PAGE_REVIEW
+                            };
+                            if on_review && app.review_view.active_card_id.is_some() {
+                                match app.anki.refresh_current_immediate() {
+                                    Ok(adv) => Some(adv),
+                                    Err(e) => {
+                                        eprintln!(
+                                            "[LIFECYCLE] Warning: failed to refresh active card after wake: {}",
+                                            e
+                                        );
+                                        None
+                                    }
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "[LIFECYCLE] ERROR reopening collection after wake: {}",
+                                e
+                            );
+                            None
+                        }
+                    }
+                })
+                .flatten();
+
+                if let Some(adv) = resume_adv {
+                    apply_advance_result(adv);
+                }
+            }
+        }
+    }
+    FALSE
+}
+
+unsafe extern "C" fn on_window_destroy(_w: *mut GtkWidget, _data: gpointer) {
+    shutdown_cleanly();
 }
 
 unsafe extern "C" fn on_clear_deck_banner(_data: gpointer) -> gboolean {

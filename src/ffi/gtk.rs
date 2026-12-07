@@ -9,7 +9,14 @@ pub type gint = c_int;
 pub type GCallback = Option<unsafe extern "C" fn()>;
 pub type GClosureNotify = Option<unsafe extern "C" fn(data: gpointer, closure: gpointer)>;
 pub type GSourceFunc = unsafe extern "C" fn(data: gpointer) -> gboolean;
+pub type GIOCondition = c_uint;
+pub type GIOFunc = unsafe extern "C" fn(
+    source: *mut GIOChannel,
+    condition: GIOCondition,
+    data: gpointer,
+) -> gboolean;
 
+pub enum GIOChannel {}
 pub enum GtkWidget {}
 pub enum GtkWindow {}
 pub enum GtkDialog {}
@@ -34,6 +41,7 @@ pub const GTK_BUTTONS_CLOSE: c_int = 2;
 
 pub const FALSE: gboolean = 0;
 pub const TRUE: gboolean = 1;
+pub const G_IO_IN: GIOCondition = 1;
 
 pub const GDK_EXPOSURE_MASK: c_int = 1 << 1;
 pub const GDK_POINTER_MOTION_MASK: c_int = 1 << 2;
@@ -114,6 +122,14 @@ extern "C" {
     pub fn g_timeout_add(interval: guint, function: GSourceFunc, data: gpointer) -> guint;
     pub fn g_idle_add(function: GSourceFunc, data: gpointer) -> guint;
     pub fn g_source_remove(tag: guint) -> gboolean;
+    pub fn g_io_channel_unix_new(fd: c_int) -> *mut GIOChannel;
+    pub fn g_io_add_watch(
+        channel: *mut GIOChannel,
+        condition: GIOCondition,
+        func: GIOFunc,
+        user_data: gpointer,
+    ) -> guint;
+    pub fn g_io_channel_unref(channel: *mut GIOChannel);
 
     // GObject Signals
     pub fn g_signal_connect_data(

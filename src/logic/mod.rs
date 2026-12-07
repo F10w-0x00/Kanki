@@ -239,6 +239,42 @@ pub fn classify_deck_swipe(start_x: f64, start_y: f64, end_x: f64, end_y: f64) -
     DeckSwipe::Tap
 }
 
+/// ============================================================================
+/// 4. Kindle LIPC Power/USB Lifecycle Event Parser
+/// ============================================================================
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceLifecycleEvent {
+    /// Kindle entering sleep/screensaver or exporting `/mnt/us` over USB ->
+    /// checkpoint WAL and close SQLite immediately.
+    SuspendStorage,
+    /// Kindle waking from screensaver or remounting `/mnt/us` after USB eject ->
+    /// transparently reopen SQLite collection.
+    ResumeStorage,
+}
+
+/// Parse a stdout line emitted by `/usr/bin/lipc-wait-event` for `com.lab126.powerd`
+/// or `com.lab126.volumd`. Handles bare event names (`goingToScreenSaver`), prefixed
+/// source+event lines (`com.lab126.powerd goingToScreenSaver 0`), and `source:event`.
+pub fn parse_lipc_lifecycle_event(line: &str) -> Option<DeviceLifecycleEvent> {
+    for raw_tok in line.split_whitespace() {
+        let tok = raw_tok
+            .rsplit(':')
+            .next()
+            .unwrap_or(raw_tok)
+            .trim_matches(|c: char| c == ',' || c == ';' || c == '"' || c == '\'');
+        match tok {
+            "goingToScreenSaver" | "suspending" | "userstoreUnmounting" => {
+                return Some(DeviceLifecycleEvent::SuspendStorage);
+            }
+            "outOfScreenSaver" | "userstoreMounted" => {
+                return Some(DeviceLifecycleEvent::ResumeStorage);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +341,31 @@ mod tests {
         assert_eq!(classify_card_gesture(500.0, 200.0, 503.0, 202.0, 1200.0), CardGesture::PagePrev);
         // Middle 30% tap is a safe no-op
         assert_eq!(classify_card_gesture(500.0, 600.0, 501.0, 601.0, 1200.0), CardGesture::None);
+    }
+
+    #[test]
+    fn lipc_lifecycle_parser_classifies_sleep_and_usb_events() {
+        assert_eq!(
+            parse_lipc_lifecycle_event("goingToScreenSaver"),
+            Some(DeviceLifecycleEvent::SuspendStorage)
+        );
+        assert_eq!(
+            parse_lipc_lifecycle_event("com.lab126.powerd suspending 0"),
+            Some(DeviceLifecycleEvent::SuspendStorage)
+        );
+        assert_eq!(
+            parse_lipc_lifecycle_event("com.lab126.volumd:userstoreUnmounting"),
+            Some(DeviceLifecycleEvent::SuspendStorage)
+        );
+        assert_eq!(
+            parse_lipc_lifecycle_event("outOfScreenSaver"),
+            Some(DeviceLifecycleEvent::ResumeStorage)
+        );
+        assert_eq!(
+            parse_lipc_lifecycle_event("com.lab126.volumd userstoreMounted"),
+            Some(DeviceLifecycleEvent::ResumeStorage)
+        );
+        assert_eq!(parse_lipc_lifecycle_event("batteryLevelChanged 85"), None);
+        assert_eq!(parse_lipc_lifecycle_event("   "), None);
     }
 }
