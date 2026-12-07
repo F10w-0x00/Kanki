@@ -1,0 +1,30 @@
+Kanki — Offline Paper-Book Anki Client for Kindle Paperwhite 3
+Copyright (c) 2026 F10w and Kanki Contributors
+
+Kanki is free software: you can redistribute it and/or modify it under the
+terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version. See the LICENSE file for the full license text.
+
+===========================================================================
+Upstream & Inspiration Notices
+===========================================================================
+
+1. Anki (anki/rslib & anki_proto, pinned to 25.09.2)
+   Copyright (c) Ankitects Pty Ltd and contributors <https://apps.ankiweb.net>
+   Licensed under the GNU Affero General Public License, version 3 or later
+   (AGPL-3.0-or-later), with portions under BSD-3-Clause.
+   Source submodule: https://github.com/ankitects/anki
+
+2. Original Project Inspiration — crazy-electron/ranki
+   Kanki was originally inspired by crazy-electron/ranki
+   (<https://github.com/crazy-electron/ranki>), which demonstrated running
+   Anki's Rust backend on jailbroken Kindle e-readers via Vala + GTK2.
+   Kanki is a standalone, clean-room pure-Rust + PangoCairo + resident
+   WebKitGTK 1.0 implementation containing zero source code from
+   crazy-electron/ranki.
+
+3. Vendored Frontend Libraries & Fonts
+   See THIRD_PARTY_LICENSES.md for complete copyright and license notices
+   for MathJax 2.7.9 (Apache-2.0), MathJax TeX WOFF Fonts (SIL OFL 1.1),
+   and IBM Plex Sans & IBM Plex Mono (SIL OFL 1.1).

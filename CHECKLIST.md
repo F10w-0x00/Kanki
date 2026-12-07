@@ -10,11 +10,11 @@
 
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
-| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 1 | In Progress |
+| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 2 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 0 | Pending |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **1** | **1 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **2** | **2 / 39** |
 
 ---
 
@@ -68,7 +68,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `.gitmodules`, `.gitignore`, `.gitattributes`
   - **Acceptance Criteria**: `git log --oneline` has clean standalone history; `git submodule status` resolves `3890e12c`; CRLF check returns 0 files; `ranki/` and `D:\` remain untouched.
 
-- [ ] **S0-2: Establish `AGPL-3.0-or-later` license, `NOTICE` & `THIRD_PARTY_LICENSES.md`**
+- [x] **S0-2: Establish `AGPL-3.0-or-later` license, `NOTICE` & `THIRD_PARTY_LICENSES.md`**
   - **Scope**: Add full GNU AGPLv3 text as root `LICENSE`, set `license = "AGPL-3.0-or-later"`, `description`, and `repository` in `Cargo.toml`, add `NOTICE` crediting `crazy-electron/ranki` as original inspiration (while noting standalone clean-room Rust implementation), and create `THIRD_PARTY_LICENSES.md` + `views/mathjax/LICENSE` (Apache-2.0) + `views/mathjax/fonts/OFL.txt` (SIL OFL 1.1, preserving `MathJax_*` RFN) + `views/fonts/ibm-plex/OFL.txt` (SIL OFL 1.1).
   - **Targets**: `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`, `Cargo.toml`, `views/mathjax/LICENSE`, `views/mathjax/fonts/OFL.txt`, `views/fonts/ibm-plex/OFL.txt`
   - **Acceptance Criteria**: License files match exact OSI/FSF/SIL texts; `Cargo.toml` passes `cargo metadata --no-deps`; every vendored third-party asset has matching license and copyright notice.

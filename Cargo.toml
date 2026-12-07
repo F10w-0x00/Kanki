@@ -1,0 +1,28 @@
+[package]
+name = "kanki"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Standalone offline paper-book Anki flashcard client for Kindle Paperwhite 3 (KPW3)"
+repository = "https://github.com/F10w-0x00/Kanki"
+readme = "README.md"
+
+[dependencies]
+anki = { path = "anki/rslib", features = ["rustls"] }
+anki_proto = { path = "anki/rslib/proto" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# Transitive pin required by anki/rslib -> burn-train 0.17.1 (systemstat 0.2.8 removed Sync)
+systemstat = "=0.2.5"
+tokio = { version = "1", features = ["rt", "macros", "time", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+[build-dependencies]
+cc = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
