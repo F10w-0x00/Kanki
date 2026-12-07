@@ -17,17 +17,14 @@ fix_host_ownership() {
 }
 trap fix_host_ownership EXIT
 
-LOCK_FLAG=""
-if [ -f Cargo.lock ]; then
-    LOCK_FLAG="--locked"
-    echo "[LOCK] Cargo.lock present -> enforcing --locked"
-else
-    echo "[LOCK] No Cargo.lock yet -> generating lockfile during build"
+if [ ! -f Cargo.lock ]; then
+    echo "[FAIL] Cargo.lock is missing! Reproducible --locked builds require committed Cargo.lock."
+    exit 1
 fi
 
 # 0. Run Pure-Rust Core Unit Tests on Host x86_64 first (Fail Fast!)
-echo "[0/4] Running Pure-Rust Core Unit Tests (cargo test --lib ${LOCK_FLAG})..."
-cargo test --lib ${LOCK_FLAG:+--locked}
+echo "[0/4] Running Pure-Rust Core Unit Tests (cargo test --lib --locked)..."
+cargo test --lib --locked
 
 # 1. Environment & Cross pkg-config for ARMEL
 export PKG_CONFIG_PATH=/usr/lib/arm-linux-gnueabi/pkgconfig:/usr/share/pkgconfig
@@ -39,9 +36,9 @@ chmod +x tools/arm_linker_wrapper.sh
 export CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABI_LINKER=/workspace/tools/arm_linker_wrapper.sh
 
 # 2. Build Pure Rust Kanki Binary for Kindle armel
-echo "[1/4] Building Kanki Binary (arm-unknown-linux-gnueabi ${LOCK_FLAG})..."
+echo "[1/4] Building Kanki Binary (arm-unknown-linux-gnueabi --locked)..."
 rustup target add arm-unknown-linux-gnueabi
-cargo build --release ${LOCK_FLAG:+--locked} --target arm-unknown-linux-gnueabi
+cargo build --release --target arm-unknown-linux-gnueabi --locked
 
 # 3. Strip and prepare artifact
 echo "[2/4] Stripping and preparing binary artifact..."

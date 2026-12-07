@@ -10,11 +10,11 @@
 
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
-| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
+| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 4 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **21** | **21 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **22** | **22 / 39** |
 
 ---
 
@@ -88,7 +88,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `Cargo.toml`, `src/main.rs`, `src/config.rs`, `src/anki/sync.rs`, `src/ui/{mod,deck_view,eink}.rs`, `views/{card.html,card.js}`, `tools/*`, `.github/workflows/*`
   - **Acceptance Criteria**: `rg -i "ranki"` across `Kanki/` returns hits only in `NOTICE`/`README.md` attribution; unit tests prove `resolve_views_dir()` prioritizes sibling `exe_dir/views` over `/mnt/us/extensions/...` and encodes spaces/`#`/`%` in `file://` URIs.
 
-- [ ] **S0-6: Commit reproducible `Cargo.lock` & prune unused root build dependencies**
+- [x] **S0-6: Commit reproducible `Cargo.lock` & prune unused root build dependencies**
   - **Scope**: Remove unused `reqwest` `"json"` and `tokio` `"macros"` features from root `Cargo.toml`, remove unused `cargo:rustc-link-lib=z` from `build.rs`, generate and commit root `Cargo.lock`, and switch CI/build scripts to `cargo test --lib --locked` and `cargo build --release --locked`.
   - **Targets**: `Cargo.toml`, `Cargo.lock`, `build.rs`, `tools/ci_build_armel.sh`
   - **Acceptance Criteria**: `Cargo.lock` is tracked; `cargo test --lib --locked` passes cleanly on host; Docker `armel` build succeeds with `--locked` and passes `check_symbols.py`, `check_dt_needed.py`, `check_dynsym.py`.
