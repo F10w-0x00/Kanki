@@ -520,6 +520,20 @@ impl UiLang {
             Self::Zh => "提交评分失败，请重试。",
         }
     }
+
+    pub fn err_system_clock_title(self) -> &'static str {
+        match self {
+            Self::En => "Device Clock Invalid",
+            Self::Zh => "设备时钟异常",
+        }
+    }
+
+    pub fn err_system_clock_body(self) -> &'static str {
+        match self {
+            Self::En => "The Kindle clock is set before 1970 (common after battery drain). Connect to Wi-Fi to sync the device clock, then reopen Kanki.",
+            Self::Zh => "Kindle 系统时间早于 1970 年（常见于电量耗尽后重启）。请先连接 Wi-Fi 同步设备时钟，再重新打开 Kanki。",
+        }
+    }
 }
 
 #[cfg(test)]

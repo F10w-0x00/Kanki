@@ -21,7 +21,8 @@ use crate::anki::sync::{
 };
 use crate::anki::{AdvanceResult, AnkiService};
 use crate::config::{
-    path_to_file_uri, resolve_views_dir, AppConfig, MAX_FONT_SIZE_PX, MIN_FONT_SIZE_PX,
+    path_to_file_uri, resolve_views_dir, validate_system_clock, AppConfig, MAX_FONT_SIZE_PX,
+    MIN_FONT_SIZE_PX,
 };
 use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
@@ -122,11 +123,14 @@ pub fn run_application() {
     println!("====================================================");
 
     let config = AppConfig::load();
+    let clock_err = validate_system_clock(std::time::SystemTime::now()).err();
     let (col_path, media_path, media_db_path) = config.get_resolved_collection_paths();
     let mut anki = AnkiService::new();
 
     println!("[HOST] Collection path: {:?}", col_path);
-    if col_path.exists() {
+    if let Some(ref err) = clock_err {
+        eprintln!("[HOST] FATAL system clock check failed: {}", err);
+    } else if col_path.exists() {
         if let Err(e) = anki.open_collection(&col_path, &media_path, &media_db_path) {
             eprintln!("[ANKI] Warning: could not open collection: {}", e);
         }
@@ -213,7 +217,9 @@ pub fn run_application() {
             on_settings_ctrl_release,
         );
 
-        if anki.is_open() {
+        if clock_err.is_some() {
+            deck_view.status_banner = Some(config.language.err_system_clock_title().to_string());
+        } else if anki.is_open() {
             if let Ok(data) = anki.get_deck_list_data() {
                 deck_view.state.set_data(data.decks, data.total_due, data.studied_today);
             }
@@ -248,6 +254,25 @@ pub fn run_application() {
 
         gtk_widget_show_all(window);
         gtk_notebook_set_current_page(notebook, PAGE_DECKS);
+        if let Some(err) = clock_err {
+            eprintln!(
+                "[HOST] Showing system clock error dialog and exiting cleanly: {}",
+                err
+            );
+            let lang = with_app_ref(|app| app.config.language).unwrap_or_default();
+            run_choice_dialog(
+                window,
+                lang,
+                lang.err_system_clock_title(),
+                lang.err_system_clock_body(),
+                &[(lang.btn_exit(), RESP_CANCEL)],
+            );
+            APP.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+            println!("[HOST] Exited cleanly after pre-1970 RTC guard.");
+            return;
+        }
         // Clean cold-start GC16 flash after Xorg settles initial Deck Browser (avoids EPDC collision)
         schedule_clean_refresh(450);
         println!("[HOST] Native GTK2/Cairo window shown. Entering gtk_main()...");

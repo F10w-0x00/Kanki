@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 5 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 6 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **10** | **10 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **11** | **11 / 39** |
 
 ---
 
@@ -152,7 +152,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/eink.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Running 50+ refresh/keyboard invocations on Linux leaves 0 `<defunct>` child processes under Kanki's PID in `/proc` / `ps`.
 
-- [ ] **P0-12: Guard pre-1970 RTC abort & harden `tools/glibc_compat.c` shims**
+- [x] **P0-12: Guard pre-1970 RTC abort & harden `tools/glibc_compat.c` shims**
   - **Scope**: At startup before touching `anki/rslib`, check `SystemTime::now().duration_since(UNIX_EPOCH)` and show a clear clock-error screen/log instead of triggering `panic = "abort"` inside `rslib/src/timestamp.rs:118` if a drained Kindle boots with RTC < 1970. In `tools/glibc_compat.c`: (a) reuse a process-wide cached `/dev/urandom` FD (opened with `O_RDONLY | O_CLOEXEC`, atomic/mutex-safe) so `getrandom()` never leaks syscalls or aborts on transient `EMFILE`; (b) inspect `cmd` in `__wrap_fcntl`/`__wrap_fcntl64` so 2-arg commands (`F_GETFD`, `F_GETFL`, etc.) never read `va_arg` (eliminating C UB) and 64-bit `struct flock` calls map cleanly to `F_GETLK64`/`F_SETLK64`/`F_SETLKW64`.
   - **Targets**: `src/ui/mod.rs`, `tools/glibc_compat.c`, `build.rs`
   - **Acceptance Criteria**: `glibc_compat.c` compiles with `-Wall -Wextra -Werror`; armel binary passes `check_symbols.py` (`<= GLIBC_2.18`); unit test covers clock-guard helper.

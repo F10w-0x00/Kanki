@@ -5,9 +5,12 @@ fn main() {
     // Only compile Kindle Linux 3.0.35 glibc shim & link ARMEL GTK2/Cairo/WebKit libraries
     // when cross-compiling for ARM Linux (so host `cargo test --lib` runs natively with zero GTK deps).
     if target_arch == "arm" && target_os == "linux" {
-        // 1. Compile glibc compatibility shim
+        // 1. Compile glibc compatibility shim (strict warning-clean C)
         cc::Build::new()
             .file("tools/glibc_compat.c")
+            .flag("-Wall")
+            .flag("-Wextra")
+            .flag("-Werror")
             .compile("glibc_compat");
 
         // 2. Link against Kindle OS 5.14.3 whitelisted libraries (Route B: GTK2 + Cairo + Pango + Fontconfig + WebKit)

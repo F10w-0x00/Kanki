@@ -274,6 +274,20 @@ pub fn sanitize_ini_value(val: &str) -> String {
     val.replace(['\r', '\n'], "").trim().to_string()
 }
 
+/// Verify the device RTC is at or after the Unix epoch (1970-01-01 UTC).
+/// A Kindle booting after full battery drain can report a pre-1970 RTC, which
+/// triggers `panic = "abort"` inside `anki/rslib`'s `TimestampSecs::now()`.
+pub fn validate_system_clock(now: std::time::SystemTime) -> Result<u64, String> {
+    now.duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|e| {
+            format!(
+                "Device clock is before 1970-01-01 UTC ({}s behind Unix epoch); sync Kindle clock over Wi-Fi before opening Anki",
+                e.duration().as_secs()
+            )
+        })
+}
+
 /// Resolve `config.ini` path with strict sibling precedence:
 /// 1. Existing `<exe_dir>/config.ini`
 /// 2. Existing device default (`/mnt/us/extensions/kanki/config.ini`)
@@ -1014,5 +1028,21 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_system_clock_rejects_pre_1970_and_accepts_epoch_or_later() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        if let Some(pre_epoch) = UNIX_EPOCH.checked_sub(Duration::from_secs(60)) {
+            let err = validate_system_clock(pre_epoch)
+                .expect_err("pre-1970 clock must return Err instead of panicking");
+            assert!(err.contains("1970"));
+        }
+        assert_eq!(validate_system_clock(UNIX_EPOCH).unwrap(), 0);
+        assert_eq!(
+            validate_system_clock(UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap(),
+            1_700_000_000
+        );
     }
 }
