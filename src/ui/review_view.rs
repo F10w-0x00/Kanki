@@ -565,8 +565,16 @@ impl ReviewView {
 }
 
 pub unsafe fn exec_card_script(webview: *mut GtkWidget, script: &str) {
-    if let Ok(c_script) = CString::new(script) {
-        webkit_web_view_execute_script(webview, c_script.as_ptr());
+    match CString::new(script) {
+        Ok(c_script) => webkit_web_view_execute_script(webview, c_script.as_ptr()),
+        Err(e) => {
+            eprintln!(
+                "[CARD] ERROR dropping JS script containing interior NUL byte at offset {} (len={}): {}",
+                e.nul_position(),
+                script.len(),
+                e
+            );
+        }
     }
 }
 

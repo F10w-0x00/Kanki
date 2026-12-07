@@ -275,6 +275,35 @@ pub fn parse_lipc_lifecycle_event(line: &str) -> Option<DeviceLifecycleEvent> {
     None
 }
 
+/// ============================================================================
+/// 5. ES5-Safe Host->WebView JSON Escaper (WebKitGTK 1.0 / 2012 JavaScriptCore)
+/// ============================================================================
+/// Escape serialized JSON so it is valid inside an ES5 JavaScript expression
+/// (ES5 rejects literal U+2028/U+2029 inside string literals), contains no raw
+/// NUL bytes, and never emits `</` that could break embedded script boundaries.
+pub fn js_safe_json(raw: &str) -> String {
+    if !raw.contains(['\u{2028}', '\u{2029}', '\0']) && !raw.contains("</") {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len() + 16);
+    let mut prev_lt = false;
+    for ch in raw.chars() {
+        if prev_lt && ch == '/' {
+            out.push_str("\\/");
+            prev_lt = false;
+            continue;
+        }
+        prev_lt = ch == '<';
+        match ch {
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            '\0' => out.push_str("\\u0000"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,5 +396,31 @@ mod tests {
         );
         assert_eq!(parse_lipc_lifecycle_event("batteryLevelChanged 85"), None);
         assert_eq!(parse_lipc_lifecycle_event("   "), None);
+    }
+
+    #[test]
+    fn js_safe_json_escapes_es5_line_separators_and_script_close_tags() {
+        let html = "Line1\u{2028}Line2\u{2029}<b></script></b>";
+        let css = ".card { content: \"\u{2028}\"; }";
+        let raw = serde_json::json!({
+            "question_html": html,
+            "css": css
+        })
+        .to_string();
+        assert!(raw.contains('\u{2028}') && raw.contains('\u{2029}'));
+
+        let safe = js_safe_json(&raw);
+        assert!(!safe.contains('\u{2028}'));
+        assert!(!safe.contains('\u{2029}'));
+        assert!(!safe.contains('\0'));
+        assert!(!safe.contains("</"));
+        assert!(safe.contains("\\u2028"));
+        assert!(safe.contains("\\u2029"));
+        assert!(safe.contains("<\\/script>"));
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&safe).expect("escaped JSON must remain valid RFC 8259 JSON");
+        assert_eq!(parsed["question_html"].as_str(), Some(html));
+        assert_eq!(parsed["css"].as_str(), Some(css));
     }
 }

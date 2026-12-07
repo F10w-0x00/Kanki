@@ -30,7 +30,7 @@ use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
-use crate::logic::{CardGesture, DeviceLifecycleEvent};
+use crate::logic::{js_safe_json, CardGesture, DeviceLifecycleEvent};
 use crate::ui::deck_view::{DeckAction, DeckView};
 use crate::ui::review_view::{exec_card_script, ReviewAction, ReviewStage, ReviewView};
 use crate::ui::settings_view::{SettingsAction, SettingsView};
@@ -344,12 +344,13 @@ fn run_card_js(script: &str) {
 
 fn push_card_config_to_webview() {
     let info = with_app_ref(|app| {
-        let json = serde_json::json!({
+        let raw_json = serde_json::json!({
             "font_size_px": app.config.font_size_px,
             "lang": app.config.language.as_code(),
             "user_font_css": app.user_font_css
         })
         .to_string();
+        let json = js_safe_json(&raw_json);
         let script = format!("if(window.CardEngine){{window.CardEngine.setConfig({});}}", json);
         (app.review_view.card_engine_ready, app.review_view.webview, script)
     });
@@ -445,11 +446,12 @@ fn apply_advance_result(res: AdvanceResult) {
                     gtk_notebook_set_current_page(app.notebook, PAGE_REVIEW);
                 }
 
-                let payload = serde_json::json!({
+                let raw_payload = serde_json::json!({
                     "expected_card_id": shown_card_id,
                     "prefetch_next": prefetch_next
                 })
                 .to_string();
+                let payload = js_safe_json(&raw_payload);
                 Some(format!(
                     "if(window.CardEngine){{window.CardEngine.swapToPrefetched({});}}",
                     payload
@@ -478,11 +480,12 @@ fn apply_advance_result(res: AdvanceResult) {
                     gtk_notebook_set_current_page(app.notebook, PAGE_REVIEW);
                 }
 
-                let payload = serde_json::json!({
+                let raw_payload = serde_json::json!({
                     "current": current,
                     "next": next
                 })
                 .to_string();
+                let payload = js_safe_json(&raw_payload);
                 Some(format!(
                     "if(window.CardEngine){{window.CardEngine.renderImmediate({});}}",
                     payload
@@ -508,8 +511,10 @@ fn apply_advance_result(res: AdvanceResult) {
                 }
 
                 let fallback_msg = app.config.language.studied_today_fallback();
-                let msg_json = serde_json::to_string(&studied_today)
-                    .unwrap_or_else(|_| format!("{:?}", fallback_msg));
+                let raw_msg_json = serde_json::to_string(&studied_today).unwrap_or_else(|_| {
+                    serde_json::to_string(fallback_msg).unwrap_or_else(|_| "\"\"".to_string())
+                });
+                let msg_json = js_safe_json(&raw_msg_json);
                 Some(format!(
                     "if(window.CardEngine){{window.CardEngine.showFinished({});}}",
                     msg_json

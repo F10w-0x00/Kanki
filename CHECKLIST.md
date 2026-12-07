@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 8 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 9 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **13** | **13 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **14** | **14 / 39** |
 
 ---
 
@@ -122,7 +122,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/anki/mod.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit test simulates a day rollover / card modification between `enter_deck()` and `rate_card()`, asserts `rate_card()` recovers cleanly without returning `"No active scheduling states"` on retry, and verifies subsequent rating succeeds.
 
-- [ ] **P0-6: Escape ES5 line terminators (`U+2028`/`U+2029`) & log `\0` in Host->WebView JS bridge**
+- [x] **P0-6: Escape ES5 line terminators (`U+2028`/`U+2029`) & log `\0` in Host->WebView JS bridge**
   - **Scope**: Add a `js_safe_json()` helper that replaces literal `\u{2028}` with `\\u2028`, `\u{2029}` with `\\u2029`, and `</` with `<\/` on all serialized payloads passed to `webkit_web_view_execute_script` (`apply_advance_result`, `push_card_config_to_webview`). Log an explicit error in `exec_card_script()` if `CString::new` encounters an interior `\0` instead of silently dropping the script.
   - **Targets**: `src/ui/mod.rs`, `src/ui/review_view.rs`
   - **Acceptance Criteria**: Unit test encodes card HTML/CSS containing `\u{2028}`, `\u{2029}`, and `</script>`, asserts no raw U+2028/U+2029 remain, and JS test parses the generated script cleanly under strict ES5 (`acorn` `ecmaVersion: 5`).

@@ -10,6 +10,7 @@ var fs = require('fs');
 var path = require('path');
 var vm = require('vm');
 var assert = require('assert');
+var acorn = require('acorn');
 
 var repoRoot = path.resolve(__dirname, '..');
 var cardJsPath = path.join(repoRoot, 'views', 'card.js');
@@ -303,4 +304,33 @@ assert.strictEqual(coloredNode.style.backgroundColor, '#e6e6e6');
 assert.strictEqual(coloredNode.style.borderColor, '#000000');
 console.log('[PASS] Test 9: MathJax monochrome normalization protects transparent struts and converts colored \\bbox.');
 
-console.log('=== ALL 9 CARD ENGINE UNIT TESTS PASSED ===');
+// Test 10: ES5 Host->WebView JSON escaping for U+2028, U+2029, and </script>
+var rawEs5Payload = JSON.stringify({
+    current: {
+        card_id: 401,
+        question_html: 'LineA\u2028LineB\u2029<b></script></b>',
+        answer_html: 'Ans\u2028Ok',
+        css: '.c401 { content: "\u2029"; }'
+    },
+    next: null
+});
+var unsafeHostScript = 'if(window.CardEngine){window.CardEngine.renderImmediate(' + rawEs5Payload + ');}';
+assert.throws(function () {
+    acorn.parse(unsafeHostScript, { ecmaVersion: 5 });
+}, SyntaxError, 'Unescaped U+2028/U+2029 must fail strict ES5 parsing');
+
+var safeEs5Payload = rawEs5Payload
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/\0/g, '\\u0000')
+    .replace(/<\//g, '<\\/');
+assert.strictEqual(safeEs5Payload.indexOf('\u2028'), -1);
+assert.strictEqual(safeEs5Payload.indexOf('\u2029'), -1);
+assert.strictEqual(safeEs5Payload.indexOf('</'), -1);
+var safeHostScript = 'if(window.CardEngine){window.CardEngine.renderImmediate(' + safeEs5Payload + ');}';
+acorn.parse(safeHostScript, { ecmaVersion: 5 });
+vm.runInContext(safeHostScript, env.sandbox);
+assert.strictEqual(env.engine.getState().activeCardId, 401);
+console.log('[PASS] Test 10: Escaped Host->WebView JSON with U+2028/U+2029 and </script> parses & runs cleanly under strict ES5.');
+
+console.log('=== ALL 10 CARD ENGINE UNIT TESTS PASSED ===');
