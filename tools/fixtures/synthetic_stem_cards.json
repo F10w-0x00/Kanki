@@ -1,0 +1,255 @@
+{
+  "description": "Synthetic STEM formula & card-markup regression corpus for Kanki (zero personal user notes).",
+  "cases": [
+    {
+      "id": "calc_01",
+      "topic": "calculus",
+      "expr": "\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}"
+    },
+    {
+      "id": "calc_02",
+      "topic": "calculus",
+      "expr": "\\lim_{x \\to 0} \\frac{\\sin x - x}{x^3} = -\\frac{1}{6}"
+    },
+    {
+      "id": "calc_03",
+      "topic": "calculus",
+      "expr": "\\frac{d}{dx}\\left(\\int_{a(x)}^{b(x)} f(t)\\,dt\\right) = f(b(x))b'(x) - f(a(x))a'(x)"
+    },
+    {
+      "id": "calc_04",
+      "topic": "calculus",
+      "expr": "\\sum_{n=1}^{\\infty} \\frac{1}{n^2} = \\frac{\\pi^2}{6}"
+    },
+    {
+      "id": "calc_05",
+      "topic": "calculus",
+      "expr": "\\iint_D \\left(\\frac{\\partial Q}{\\partial x} - \\frac{\\partial P}{\\partial y}\\right) dA = \\oint_{\\partial D} (P\\,dx + Q\\,dy)"
+    },
+    {
+      "id": "calc_06",
+      "topic": "calculus",
+      "expr": "\\iiint_\\Omega (\\nabla \\cdot \\mathbf{F})\\,dV = \\oiint_{\\partial \\Omega} \\mathbf{F} \\cdot d\\mathbf{S}"
+    },
+    {
+      "id": "calc_07",
+      "topic": "calculus",
+      "expr": "\\mathcal{L}\\{f''(t)\\}(s) = s^2 F(s) - s f(0^-) - f'(0^-)"
+    },
+    {
+      "id": "calc_08",
+      "topic": "calculus",
+      "expr": "\\hat{f}(\\xi) = \\int_{-\\infty}^{\\infty} f(x) e^{-2\\pi i x \\xi}\\,dx"
+    },
+    {
+      "id": "calc_09",
+      "topic": "calculus",
+      "expr": "f(x) = \\sum_{k=0}^{n} \\frac{f^{(k)}(x_0)}{k!}(x - x_0)^k + R_n(x)"
+    },
+    {
+      "id": "calc_10",
+      "topic": "calculus",
+      "expr": "\\Gamma(z) = \\int_0^\\infty t^{z-1} e^{-t}\\,dt,\\quad \\operatorname{Re}(z) > 0"
+    },
+    {
+      "id": "linalg_01",
+      "topic": "linear_algebra",
+      "expr": "A = U \\Sigma V^T,\\quad \\Sigma = \\operatorname{diag}(\\sigma_1, \\dots, \\sigma_r, 0, \\dots, 0)"
+    },
+    {
+      "id": "linalg_02",
+      "topic": "linear_algebra",
+      "expr": "\\det\\begin{pmatrix} a & b & c \\\\ d & e & f \\\\ g & h & i \\end{pmatrix} = a(ei-fh) - b(di-fg) + c(dh-eg)"
+    },
+    {
+      "id": "linalg_03",
+      "topic": "linear_algebra",
+      "expr": "\\|A\\mathbf{x}\\|_2 \\le \\|A\\|_F \\|\\mathbf{x}\\|_2,\\quad \\|A\\|_F = \\sqrt{\\operatorname{tr}(A^T A)}"
+    },
+    {
+      "id": "linalg_04",
+      "topic": "linear_algebra",
+      "expr": "\\mathbf{v}_k = \\mathbf{u}_k - \\sum_{j=1}^{k-1} \\frac{\\langle \\mathbf{u}_k, \\mathbf{v}_j \\rangle}{\\langle \\mathbf{v}_j, \\mathbf{v}_j \\rangle} \\mathbf{v}_j"
+    },
+    {
+      "id": "linalg_05",
+      "topic": "linear_algebra",
+      "expr": "e^{At} = \\sum_{k=0}^{\\infty} \\frac{(At)^k}{k!} = P \\operatorname{diag}(e^{\\lambda_1 t}, \\dots, e^{\\lambda_n t}) P^{-1}"
+    },
+    {
+      "id": "linalg_06",
+      "topic": "linear_algebra",
+      "expr": "\\mathbf{x}^* = \\arg\\min_{\\mathbf{x}} \\|A\\mathbf{x} - \\mathbf{b}\\|_2^2 \\implies A^T A \\mathbf{x}^* = A^T \\mathbf{b}"
+    },
+    {
+      "id": "prob_01",
+      "topic": "probability",
+      "expr": "P(A \\mid B) = \\frac{P(B \\mid A) P(A)}{\\sum_i P(B \\mid A_i) P(A_i)}"
+    },
+    {
+      "id": "prob_02",
+      "topic": "probability",
+      "expr": "f(x \\mid \\mu, \\sigma^2) = \\frac{1}{\\sqrt{2\\pi\\sigma^2}} \\exp\\!\\left(-\\frac{(x-\\mu)^2}{2\\sigma^2}\\right)"
+    },
+    {
+      "id": "prob_03",
+      "topic": "probability",
+      "expr": "D_{\\mathrm{KL}}(P \\,\\|\\, Q) = \\sum_{x \\in \\mathcal{X}} P(x) \\log \\frac{P(x)}{Q(x)} \\ge 0"
+    },
+    {
+      "id": "prob_04",
+      "topic": "probability",
+      "expr": "\\operatorname{Var}(X) = \\mathbb{E}[X^2] - (\\mathbb{E}[X])^2 = \\mathbb{E}[\\operatorname{Var}(X \\mid Y)] + \\operatorname{Var}(\\mathbb{E}[X \\mid Y])"
+    },
+    {
+      "id": "prob_05",
+      "topic": "probability",
+      "expr": "P\\left(\\left|\\bar{X}_n - \\mu\\right| \\ge \\varepsilon\\right) \\le 2\\exp\\!\\left(-\\frac{2n\\varepsilon^2}{(b-a)^2}\\right)"
+    },
+    {
+      "id": "phys_01",
+      "topic": "physics",
+      "expr": "i\\hbar \\frac{\\partial}{\\partial t}\\Psi(\\mathbf{r},t) = \\left[-\\frac{\\hbar^2}{2m}\\nabla^2 + V(\\mathbf{r},t)\\right]\\Psi(\\mathbf{r},t)"
+    },
+    {
+      "id": "phys_02",
+      "topic": "physics",
+      "expr": "\\nabla \\times \\mathbf{B} = \\mu_0 \\mathbf{J} + \\mu_0 \\varepsilon_0 \\frac{\\partial \\mathbf{E}}{\\partial t}"
+    },
+    {
+      "id": "phys_03",
+      "topic": "physics",
+      "expr": "\\Delta x \\, \\Delta p_x \\ge \\frac{\\hbar}{2},\\quad [\\hat{x}, \\hat{p}_x] = i\\hbar"
+    },
+    {
+      "id": "phys_04",
+      "topic": "physics",
+      "expr": "dU = T\\,dS - P\\,dV + \\sum_i \\mu_i\\,dN_i"
+    },
+    {
+      "id": "phys_05",
+      "topic": "physics",
+      "expr": "Z = \\sum_s e^{-\\beta E_s},\\quad F = -k_B T \\ln Z,\\quad \\beta = \\frac{1}{k_B T}"
+    },
+    {
+      "id": "phys_06",
+      "topic": "physics",
+      "expr": "R_{\\mu\\nu} - \\frac{1}{2} R g_{\\mu\\nu} + \\Lambda g_{\\mu\\nu} = \\frac{8\\pi G}{c^4} T_{\\mu\\nu}"
+    },
+    {
+      "id": "phys_07",
+      "topic": "physics",
+      "expr": "\\frac{d}{dt}\\left(\\frac{\\partial L}{\\partial \\dot{q}_i}\\right) - \\frac{\\partial L}{\\partial q_i} = 0"
+    },
+    {
+      "id": "phys_08",
+      "topic": "physics",
+      "expr": "E^2 = (pc)^2 + (m_0 c^2)^2,\\quad \\gamma = \\frac{1}{\\sqrt{1 - v^2/c^2}}"
+    },
+    {
+      "id": "chem_01",
+      "topic": "chemistry",
+      "expr": "\\ce{2H2(g) + O2(g) -> 2H2O(l)}"
+    },
+    {
+      "id": "chem_02",
+      "topic": "chemistry",
+      "expr": "\\ce{CH3COOH + H2O <=> CH3COO- + H3O+}"
+    },
+    {
+      "id": "chem_03",
+      "topic": "chemistry",
+      "expr": "\\ce{MnO4- + 8H+ + 5e- -> Mn^2+ + 4H2O}"
+    },
+    {
+      "id": "chem_04",
+      "topic": "chemistry",
+      "expr": "\\ce{Fe2O3 + 3CO ->[\\Delta] 2Fe + 3CO2 ^}"
+    },
+    {
+      "id": "chem_05",
+      "topic": "chemistry",
+      "expr": "\\ce{CaCO3(s) <=>[\\text{heat}] CaO(s) + CO2(g)}"
+    },
+    {
+      "id": "chem_06",
+      "topic": "chemistry",
+      "expr": "\\ce{^{238}_{92}U -> ^{234}_{90}Th + ^{4}_{2}He}"
+    },
+    {
+      "id": "chem_07",
+      "topic": "chemistry",
+      "expr": "\\ce{[Cu(H2O)6]^2+ + 4NH3 <=> [Cu(NH3)4(H2O)2]^2+ + 4H2O}"
+    },
+    {
+      "id": "chem_08",
+      "topic": "chemistry",
+      "expr": "\\Delta G^\\circ = \\Delta H^\\circ - T\\Delta S^\\circ = -RT \\ln K_{\\mathrm{eq}}"
+    },
+    {
+      "id": "chem_09",
+      "topic": "chemistry",
+      "expr": "E = E^\\circ - \\frac{RT}{nF}\\ln Q"
+    },
+    {
+      "id": "chem_10",
+      "topic": "chemistry",
+      "expr": "k = A \\exp\\!\\left(-\\frac{E_a}{RT}\\right)"
+    },
+    {
+      "id": "cs_01",
+      "topic": "cs",
+      "expr": "T(n) = a T\\!\\left(\\frac{n}{b}\\right) + f(n),\\quad c_{\\mathrm{crit}} = \\log_b a"
+    },
+    {
+      "id": "cs_02",
+      "topic": "cs",
+      "expr": "H(X) = -\\sum_{i=1}^n p_i \\log_2 p_i,\\quad I(X;Y) = H(X) - H(X \\mid Y)"
+    },
+    {
+      "id": "cs_03",
+      "topic": "cs",
+      "expr": "\\operatorname{Attention}(Q,K,V) = \\operatorname{softmax}\\!\\left(\\frac{Q K^T}{\\sqrt{d_k}}\\right) V"
+    },
+    {
+      "id": "cs_04",
+      "topic": "cs",
+      "expr": "f(x) = \\begin{cases} x^2 \\sin(1/x) & x \\neq 0 \\\\ 0 & x = 0 \\end{cases}"
+    },
+    {
+      "id": "nested_01",
+      "topic": "nesting",
+      "expr": "\\frac{1}{1+\\frac{1}{1+\\frac{1}{1+\\frac{1}{x}}}}"
+    },
+    {
+      "id": "nested_02",
+      "topic": "nesting",
+      "expr": "\\sqrt{a + \\sqrt{b + \\sqrt{c + \\sqrt{d}}}}"
+    },
+    {
+      "id": "style_01",
+      "topic": "bbox_cancel",
+      "expr": "\\bbox[5px,border:2px solid black]{\\frac{\\cancel{(x-1)}(x+2)}{\\cancel{(x-1)}} = x + 2}"
+    },
+    {
+      "id": "style_02",
+      "topic": "color_monochrome",
+      "expr": "\\color{red}{F = ma} \\implies \\textcolor{blue}{a = \\frac{F}{m}}"
+    },
+    {
+      "id": "style_03",
+      "topic": "extpfeil",
+      "expr": "A \\xrightarrow{\\text{catalyst}} B \\xleftarrow[\\text{cold}]{\\text{slow}} C"
+    },
+    {
+      "id": "style_04",
+      "topic": "cjk_math",
+      "expr": "\\text{梯度下降: }\\theta_{t+1} = \\theta_t - \\eta \\nabla_\\theta \\mathcal{L}(\\theta_t)"
+    },
+    {
+      "id": "style_05",
+      "topic": "srs_fsrs",
+      "expr": "R(t, S) = \\left(1 + \\frac{t}{9S}\\right)^{-1},\\quad I(r, S) = 9S\\left(\\frac{1}{r} - 1\\right)"
+    }
+  ]
+}

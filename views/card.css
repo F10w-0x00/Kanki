@@ -1,0 +1,328 @@
+/* RAnki Route B — Paper-Book Centered Card Typography for 300 PPI Carta E-ink */
+
+@font-face {
+    font-family: 'Anthropic Sans Web';
+    src: url('fonts/anthropic/AnthropicSans-Regular.woff') format('woff'),
+         url('fonts/anthropic/AnthropicSans-Regular.ttf') format('truetype');
+    font-weight: normal;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'Anthropic Sans Web';
+    src: url('fonts/anthropic/AnthropicSans-Italic.woff') format('woff'),
+         url('fonts/anthropic/AnthropicSans-Italic.ttf') format('truetype');
+    font-weight: normal;
+    font-style: italic;
+}
+
+@font-face {
+    font-family: 'SonyReader Ming';
+    src: local('SonyReader Ming');
+    font-weight: normal;
+    font-style: normal;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: #ffffff;
+    color: #000000;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Slot Viewports: Zero scrollbars, zero inertial smooth scrolling */
+.slot-viewport {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    overflow: hidden;
+    background-color: #ffffff;
+    visibility: visible;
+    z-index: 2;
+}
+
+.slot-viewport.offscreen {
+    left: -9999px;
+    right: auto;
+    width: 100%;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: -10;
+}
+
+.slot-scroller {
+    width: 100%;
+    min-height: 100%;
+}
+
+/* Official Anki Centered Card Container (.card.kindle) */
+.card.kindle {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 30px 42px 60px 42px;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    font-family: 'Anthropic Sans Web', 'SonyReader Ming', 'Songti SC', 'SimSun', serif !important;
+    font-size: 42px;
+    line-height: 1.56;
+    text-align: center;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+/* Card Title Emphasis (matches user's <b><u>Title</u></b> pattern) */
+.card.kindle > b > u,
+.card.kindle > u > b {
+    font-size: 1.12em;
+    font-weight: bold;
+    text-decoration: none;
+    border-bottom: 2.5px solid #000000;
+    padding-bottom: 4px;
+    display: inline-block;
+    letter-spacing: 0.02em;
+}
+
+/* Dividers */
+.card.kindle hr {
+    border: 0;
+    border-top: 1px solid #999999;
+    width: 68%;
+    margin: 18px auto;
+    display: block;
+}
+
+.card.kindle hr#answer {
+    border: 0;
+    border-top: 1.5px solid #000000;
+    width: 82%;
+    margin: 26px auto;
+    display: block;
+}
+
+/* Paragraphs */
+.card.kindle p {
+    margin: 0 0 14px 0;
+}
+
+/* Lists stay centered as a cohesive block while bullets align cleanly without squeezing inline math */
+.card.kindle ul,
+.card.kindle ol {
+    display: inline-block;
+    text-align: left;
+    margin: 10px auto 14px auto;
+    padding-left: 1.15em;
+    max-width: 100%;
+    vertical-align: top;
+}
+
+.card.kindle li {
+    margin-bottom: 10px;
+    line-height: 1.58;
+}
+
+/* Cloze Blanks & Revealed Answers: Bold monochrome clarity */
+.card.kindle .cloze {
+    font-weight: bold !important;
+    color: #000000 !important;
+    background-color: #efefef;
+    border-bottom: 2.5px solid #000000;
+    padding: 1px 7px;
+    border-radius: 3px;
+}
+
+/* Tall math inside cloze uses inline-block so underline sits cleanly BELOW fractions/roots */
+.card.kindle .cloze.cloze-math {
+    display: inline-block;
+    vertical-align: middle;
+    padding: 4px 8px;
+    margin: 2px 0;
+}
+
+/* When a cloze wraps an explicit \bbox frame, avoid double-border clutter */
+.card.kindle .cloze.cloze-boxed {
+    background-color: transparent;
+    border-bottom: 0;
+    padding: 2px 4px;
+}
+
+/* Unified Monochrome E-ink Color Normalization */
+/* 1. Red / Orange / Warning Hues: bold pure ink + light tint + dashed underline */
+.card.kindle font[color="red"],
+.card.kindle font[color="RED"],
+.card.kindle font[color="#ff0000"],
+.card.kindle font[color="#FF0000"],
+.card.kindle .eink-red {
+    color: #000000 !important;
+    font-weight: bold !important;
+    background-color: #e4e4e4 !important;
+    border-bottom: 2px dashed #000000;
+    padding: 0 5px;
+    border-radius: 3px;
+}
+
+/* 2. Other Colored Text (Blue / Green / Purple / Cyan / etc.): bold pure ink + dotted underline */
+.card.kindle .eink-color {
+    color: #000000 !important;
+    font-weight: bold !important;
+    border-bottom: 2px dotted #000000;
+    padding: 0 3px;
+}
+
+/* 3. Highlighted Backgrounds (<mark> or colored background-color): crisp monochrome tint */
+.card.kindle mark,
+.card.kindle .eink-mark {
+    color: #000000 !important;
+    background-color: #e6e6e6 !important;
+    padding: 0 5px;
+    border-radius: 3px;
+}
+
+/* Tall math inside any colored/emphasis wrapper uses inline-block so underlines stay below denominators */
+.card.kindle .eink-red-math,
+.card.kindle .eink-color-math {
+    display: inline-block;
+    vertical-align: middle;
+    padding: 3px 7px;
+}
+
+/* Unsupported Media Fallback Badge (Audio / Video / Image — zero broken boxes or raw [sound:] text) */
+.card.kindle .eink-unsupported {
+    display: inline-block;
+    font-size: 0.68em;
+    font-weight: normal;
+    color: #333333 !important;
+    background-color: #f2f2f2;
+    border: 1.5px solid #888888;
+    border-radius: 6px;
+    padding: 2px 10px;
+    margin: 4px 4px;
+    vertical-align: middle;
+    line-height: 1.4;
+}
+
+/* Ruby Annotations (Greek symbols, chemistry elements, rare characters) */
+.card.kindle ruby {
+    ruby-align: center;
+    line-height: 1.0;
+}
+
+.card.kindle rt {
+    font-size: 0.48em;
+    line-height: 1.05;
+    color: #222222;
+    font-weight: normal;
+}
+
+/* Proof / Textbook Reference Block (<cite>) */
+.card.kindle cite {
+    display: block;
+    font-style: normal;
+    font-size: 0.88em;
+    line-height: 1.58;
+    color: #111111;
+    background-color: #f7f7f7;
+    border-top: 1px solid #cccccc;
+    border-bottom: 1px solid #cccccc;
+    padding: 16px 24px;
+    margin: 14px auto 8px auto;
+    border-radius: 4px;
+    text-align: center;
+}
+
+/* Defensive fallback if any raw media element survives preprocessing */
+.card.kindle img,
+.card.kindle audio,
+.card.kindle video,
+.card.kindle iframe {
+    display: none !important;
+}
+
+/* MathJax 2.7.9 Print Tuning (battle-tested on 2012 WebKitGTK 1.0)
+ * CRITICAL: NEVER apply wildcard `color: #000 !important` inside `.MathJax *` so
+ * transparent layout struts and spacers remain untouched.
+ */
+.card.kindle .MathJax,
+.card.kindle .MathJax_Display,
+.card.kindle .mjx-chtml {
+    color: #000000 !important;
+    outline: 0 !important;
+}
+
+.card.kindle .MathJax_Display {
+    margin: 0.55em 0 !important;
+    text-align: center !important;
+    overflow: visible;
+}
+
+.card.kindle .MathJax_Display > .MathJax {
+    display: inline-block;
+    vertical-align: top;
+}
+
+#MathJax_Message {
+    display: none !important;
+}
+
+/* Explicit layout-box wrapper for scaled wide equations (prevents WebKit 1.0 <li> bullet line-break bug!) */
+.card.kindle .eq-scale-wrap {
+    display: inline-block;
+    vertical-align: middle;
+    overflow: visible;
+    text-align: left;
+    line-height: 1.0;
+}
+
+/* Deck Finished Screen (Monochrome Vector, Zero Emoji) */
+.finished-wrap {
+    padding: 180px 64px 0 64px;
+    text-align: center;
+    font-family: 'Anthropic Sans Web', 'SonyReader Ming', serif;
+}
+
+.finished-mark {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 28px auto;
+    border: 3px solid #000000;
+    border-radius: 32px;
+    position: relative;
+}
+
+.finished-mark:after {
+    content: '';
+    position: absolute;
+    left: 19px;
+    top: 13px;
+    width: 14px;
+    height: 26px;
+    border-right: 4px solid #000000;
+    border-bottom: 4px solid #000000;
+    -webkit-transform: rotate(42deg);
+    transform: rotate(42deg);
+}
+
+.finished-title {
+    font-size: 36px;
+    font-weight: bold;
+    color: #000000;
+    margin-bottom: 16px;
+}
+
+.finished-sub {
+    font-size: 24px;
+    color: #444444;
+    line-height: 1.6;
+}

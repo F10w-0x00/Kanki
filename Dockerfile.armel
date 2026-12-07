@@ -1,0 +1,116 @@
+FROM debian:buster-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Configure apt sources strictly for Debian Buster 10.13 archive main
+RUN echo 'deb http://archive.debian.org/debian buster main' > /etc/apt/sources.list && \
+    echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99no-check-valid-until
+
+# 1. Install host compiler, cross-compilation tools & python utilities
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends --allow-downgrades \
+        libc6=2.28-10+deb10u1 \
+        libc-bin=2.28-10+deb10u1 \
+        libc-dev-bin=2.28-10+deb10u1 \
+        libc6-dev=2.28-10+deb10u1 \
+        gcc \
+        make \
+        gcc-arm-linux-gnueabi \
+        g++-arm-linux-gnueabi \
+        binutils-arm-linux-gnueabi \
+        binutils \
+        pkg-config \
+        unzip \
+        ca-certificates \
+        curl \
+        git \
+        python3 \
+        python3-pyelftools \
+        patch \
+        file && \
+    rm -rf /var/lib/apt/lists/*
+
+# Install modern static protoc with native proto3 optional support for anki_proto
+RUN curl -fsSL -O https://github.com/protocolbuffers/protobuf/releases/download/v25.1/protoc-25.1-linux-x86_64.zip && \
+    unzip -o protoc-25.1-linux-x86_64.zip -d /usr/local && \
+    rm -f protoc-25.1-linux-x86_64.zip
+
+# 2. Extract ARMEL development sysroot headers and libraries via dpkg -x
+# (Completely bypasses apt foreign-architecture multiarch dependency conflicts)
+RUN dpkg --add-architecture armel && \
+    apt-get update && \
+    mkdir -p /tmp/armel-sysroot && cd /tmp/armel-sysroot && \
+    apt-get download \
+        libgtk2.0-dev:armel libgtk2.0-0:armel libgtk2.0-common \
+        libglib2.0-dev:armel libglib2.0-0:armel \
+        libpango1.0-dev:armel libpango-1.0-0:armel libpangocairo-1.0-0:armel libpangoft2-1.0-0:armel \
+        libcairo2-dev:armel libcairo2:armel \
+        libatk1.0-dev:armel libatk1.0-0:armel \
+        libgdk-pixbuf2.0-dev:armel libgdk-pixbuf2.0-0:armel \
+        libsoup2.4-dev:armel libsoup2.4-1:armel \
+        libarchive-dev:armel libarchive13:armel \
+        libsqlite3-dev:armel libsqlite3-0:armel \
+        libfontconfig1-dev:armel libfontconfig1:armel \
+        libfreetype6-dev:armel libfreetype6:armel \
+        libfribidi-dev:armel libfribidi0:armel \
+        libharfbuzz-dev:armel libharfbuzz0b:armel \
+        libpixman-1-dev:armel libpixman-1-0:armel \
+        libpng-dev:armel libpng16-16:armel \
+        libx11-dev:armel libx11-6:armel \
+        libxcb1-dev:armel libxcb1:armel \
+        libxcb-shm0-dev:armel libxcb-shm0:armel \
+        libxcb-render0-dev:armel libxcb-render0:armel \
+        libpthread-stubs0-dev:armel \
+        libxau-dev:armel libxau6:armel \
+        libxdmcp-dev:armel libxdmcp6:armel \
+        libxext-dev:armel libxext6:armel \
+        libxrender-dev:armel libxrender1:armel \
+        libxinerama-dev:armel libxinerama1:armel \
+        libxi-dev:armel libxi6:armel \
+        libxrandr-dev:armel libxrandr2:armel \
+        libxcursor-dev:armel libxcursor1:armel \
+        libxfixes-dev:armel libxfixes3:armel \
+        libxcomposite-dev:armel libxcomposite1:armel \
+        libxdamage-dev:armel libxdamage1:armel \
+        libxft-dev:armel libxft2:armel \
+        libxml2-dev:armel libxml2:armel \
+        libffi-dev:armel libffi6:armel \
+        libpcre3-dev:armel libpcre3:armel \
+        libexpat1-dev:armel libexpat1:armel \
+        uuid-dev:armel libuuid1:armel \
+        libgraphite2-dev:armel libgraphite2-3:armel \
+        shared-mime-info:armel \
+        libmount-dev:armel libmount1:armel \
+        libblkid-dev:armel libblkid1:armel \
+        libselinux1-dev:armel libselinux1:armel \
+        libsepol1-dev:armel libsepol1:armel \
+        libcairo-gobject2:armel libcairo-script-interpreter2:armel \
+        libbz2-dev:armel libbz2-1.0:armel \
+        liblzma-dev:armel liblzma5:armel \
+        zlib1g-dev:armel zlib1g:armel \
+        libc6-dev:armel libc6:armel linux-libc-dev:armel \
+        x11proto-dev x11proto-core-dev x11proto-input-dev x11proto-kb-dev xtrans-dev && \
+    for f in *.deb; do dpkg -x "$f" /; done && \
+    rm -f /usr/lib/arm-linux-gnueabi/libarchive.so* && \
+    cd / && rm -rf /tmp/armel-sysroot && \
+    rm -rf /var/lib/apt/lists/*
+
+# 3. Extract WebKitGTK 1.0 armel development headers and libraries
+RUN mkdir -p /tmp/extract && cd /tmp/extract && \
+    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libjavascriptcoregtk-1.0-0_2.4.11-3_armel.deb && \
+    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libjavascriptcoregtk-1.0-dev_2.4.11-3_armel.deb && \
+    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libwebkitgtk-1.0-0_2.4.11-3_armel.deb && \
+    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libwebkitgtk-dev_2.4.11-3_armel.deb && \
+    dpkg -x libjavascriptcoregtk-1.0-0_2.4.11-3_armel.deb / && \
+    dpkg -x libjavascriptcoregtk-1.0-dev_2.4.11-3_armel.deb / && \
+    dpkg -x libwebkitgtk-1.0-0_2.4.11-3_armel.deb / && \
+    dpkg -x libwebkitgtk-dev_2.4.11-3_armel.deb / && \
+    cd / && rm -rf /tmp/extract
+
+# 4. Install Rust & armel target (pinned to 1.89.0 matching anki/rust-toolchain.toml)
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.89.0 --profile minimal
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN rustup target add arm-unknown-linux-gnueabi
+
+WORKDIR /workspace
+CMD ["/bin/bash", "/workspace/tools/ci_build_armel.sh"]

@@ -10,11 +10,11 @@
 
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
-| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 2 | In Progress |
+| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 3 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 0 | Pending |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **2** | **2 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **3** | **3 / 39** |
 
 ---
 
@@ -73,7 +73,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`, `Cargo.toml`, `views/mathjax/LICENSE`, `views/mathjax/fonts/OFL.txt`, `views/fonts/ibm-plex/OFL.txt`
   - **Acceptance Criteria**: License files match exact OSI/FSF/SIL texts; `Cargo.toml` passes `cargo metadata --no-deps`; every vendored third-party asset has matching license and copyright notice.
 
-- [ ] **S0-3: Clean source & asset import excluding dead fork baggage & personal data**
+- [x] **S0-3: Clean source & asset import excluding dead fork baggage & personal data**
   - **Scope**: Port active Route B Rust modules (`src/`), `build.rs`, `Cargo.toml`, `.cargo/config.toml`, `views/{card.html,card.css,card.js,mathjax/}`, `Dockerfile.armel`, `.github/workflows/`, `package.json`, `package-lock.json`, and active `tools/` scripts into `Kanki`. Explicitly exclude dead legacy files: `cargo-toml.patch`, `rslib-cargo-toml.patch`, `HANDOFF.md`, `SPEC*.md`, `docs/refactor/`, `tasks/`, `evidence/m0/`, stale `tools/preview_cards.html`, proprietary `views/fonts/anthropic/`, and personal `tools/fixtures/collection_formulas.json` (never deleting anything inside `ranki/`).
   - **Targets**: `src/`, `views/`, `tools/`, `build.rs`, `.cargo/config.toml`, `Dockerfile.armel`, `.github/`
   - **Acceptance Criteria**: `find` audit confirms 0 excluded legacy files, 0 Anthropic font binaries, and 0 real user `note_id`s exist anywhere in `Kanki/`; `ranki/` working tree remains 100% unmodified.
