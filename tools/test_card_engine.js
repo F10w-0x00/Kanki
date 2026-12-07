@@ -126,7 +126,7 @@ var env = createMockEnv();
 
 // Test 1: Pure MathJax 2.7.9 engine and CARD_READY signal
 assert.strictEqual(env.engine.getState().mathEngine, 'mathjax', 'Engine must be pure MathJax 2.7.9');
-assert.ok(env.titles[0] && env.titles[0].indexOf('RA:CARD_READY:') === 0, 'CARD_READY must fire on init');
+assert.ok(env.titles[0] && env.titles[0].indexOf('KA:CARD_READY:') === 0, 'CARD_READY must fire on init');
 console.log('[PASS] Test 1: Pure MathJax 2.7.9 CardEngine initializes and emits CARD_READY.');
 
 // Test 2: HTML preprocessor (scripts, bare \ce, unified color normalization, bilingual media placeholders, anti-tofu)

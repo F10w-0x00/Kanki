@@ -1,8 +1,7 @@
-# RAnki Project Constraints & Quality Bar (CONSTRAINTS.md)
+# Kanki Project Constraints & Quality Bar (CONSTRAINTS.md)
 
-> **Document Status**: Active Quality Contract (Synced to Approved Route B SPEC)
-> **Authority**: Anchored on [docs/intent/kpw3-anki-daily-driver.md](docs/intent/kpw3-anki-daily-driver.md) & [SPEC-route-b-native-shell.md](SPEC-route-b-native-shell.md)
-> **Last Updated**: 2026-11-20
+> **Document Status**: Active Quality Contract (Synced to [`docs/ARCHITECTURE_AND_AUDIT.md`](docs/ARCHITECTURE_AND_AUDIT.md) & [`CHECKLIST.md`](CHECKLIST.md))
+> **License**: `AGPL-3.0-or-later`
 
 ---
 
@@ -31,9 +30,9 @@
 
 | 门禁 ID | 门禁名称 | 阈值标准 | 验证命令 |
 | :--- | :--- | :--- | :--- |
-| **GATE-01** | **GLIBC 符号天花板** | 最高符号 $\le$ `GLIBC_2.20` (目标 $\le$ `GLIBC_2.18`) | `python tools/check_symbols.py build/ranki-armel` |
-| **GATE-02** | **动态库依赖白名单** | 严格命中 Kindle OS 5.14.3 系统白名单库 | `python tools/check_dt_needed.py build/ranki-armel` |
-| **GATE-03** | **静态符号隔离门禁** | `.dynsym` 中 `sqlite3_*`、`archive_*`、`json_*` 导出数 **严格为 0** | `python tools/check_dynsym.py build/ranki-armel` |
+| **GATE-01** | **GLIBC 符号天花板** | 最高符号 $\le$ `GLIBC_2.20` (目标 $\le$ `GLIBC_2.18`) | `python tools/check_symbols.py build/kanki-armel` |
+| **GATE-02** | **动态库依赖白名单** | 严格命中 Kindle OS 5.14.3 系统白名单库 | `python tools/check_dt_needed.py build/kanki-armel` |
+| **GATE-03** | **静态符号隔离门禁** | `.dynsym` 中 `sqlite3_*`、`archive_*`、`json_*` 导出数 **严格为 0** | `python tools/check_dynsym.py build/kanki-armel` |
 | **GATE-04** | **JavaScript ES5 & 2012 WebKit 门禁** | 严禁任何 ES6+ 语法及 2012 WebKit 缺失 API (`.closest`, `Promise`, `fetch`, `localStorage`, `requestAnimationFrame`) | `node tools/check_es5.js views/card.js` |
 
 ---
@@ -59,7 +58,7 @@
    - 卡片正文 WebView 启动仅加载一次，宿主持久通信携带单调递增 `token` 且强校验 `card_id` 杜绝错卡。
 2. **印刷级纸书居中排版**：
    - 卡片内容必须包裹在 `<div class="card kindle">` 内，严格保持官方 Anki **居中对齐**；
-   - 正文与公式锁定纯黑 `#000000`（杜绝灰阶发虚），字体锁定 `Anthropic Sans` + `SonyReader Ming`，默认 `42px`（300 PPI 下约 3.56 mm ≈ 五号字 10.1 pt，支持 `28px–54px` 调节），行高 `1.56`；
+   - 正文与公式锁定纯黑 `#000000`（杜绝灰阶发虚），默认内置静态 **IBM Plex Sans / Mono**（SIL OFL 1.1）+ 系统 CJK 字体，并支持本地未跟踪的 `user_fonts/` / `config.ini` 私有字体覆盖，默认字号 `42px`（300 PPI 下约 3.56 mm ≈ 五号字 10.1 pt，支持 `28px–54px` 调节），行高 `1.56`；
    - 彩色文本统一做高对比黑白语义映射（红/橙警示虚线底纹、其他彩色粗体点线、高亮底色浅灰），音视频/图片统一显示简洁 `[不支持...]` 占位提示，防乱码过滤不可见控制符与 Emoji；
    - 唯一公式引擎采用 **MathJax 2.7.9**（`TeX-AMS_HTML` + `mhchem3` + `bbox` + `AMSmath`/`AMSsymbols` + 22 款本地 WOFF 字模，KPW3 WebKitGTK 1.0 嵌套公式零错位），启动于牌组大厅即后台预热，配合 Card-ID 4 槽预渲染与单帧原子显隐消除切卡/翻面等待与双帧残影（已彻底移除在 KPW3 上不兼容的 KaTeX）；
    - 超长公式通过 `-webkit-transform` 自适应等比缩放，严禁横向滚动条撑爆页面；

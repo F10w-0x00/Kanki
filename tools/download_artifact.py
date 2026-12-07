@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 tools/download_artifact.py
-Downloads the latest CI-built ranki-armel artifact from GitHub Actions.
+Downloads the latest CI-built kanki-armel artifact from GitHub Actions.
 """
 
 import urllib.request
@@ -36,20 +36,20 @@ def main():
     if len(sys.argv) > 1:
         run_id = sys.argv[1]
     else:
-        list_url = "https://api.github.com/repos/F10w-0x00/ranki/actions/runs?per_page=1"
+        list_url = "https://api.github.com/repos/F10w-0x00/Kanki/actions/runs?per_page=1"
         req0 = urllib.request.Request(list_url, headers=headers)
         with urllib.request.urlopen(req0) as resp0:
             data0 = json.loads(resp0.read().decode("utf-8"))
             run_id = str(data0["workflow_runs"][0]["id"])
 
     print(f"Downloading artifact from run ID: {run_id}")
-    url = f"https://api.github.com/repos/F10w-0x00/ranki/actions/runs/{run_id}/artifacts"
+    url = f"https://api.github.com/repos/F10w-0x00/Kanki/actions/runs/{run_id}/artifacts"
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req) as resp:
         data = json.loads(resp.read().decode("utf-8"))
         artifacts = data.get("artifacts", [])
 
-    preferred = ("ranki-armel", "ranki-armel-m0")
+    preferred = ("kanki-armel",)
     selected = None
     for wanted in preferred:
         for a in artifacts:
@@ -61,7 +61,7 @@ def main():
 
     if not selected:
         names = [a["name"] for a in artifacts]
-        print(f"[ERROR] No ranki-armel artifact found in run {run_id}. Available: {names}")
+        print(f"[ERROR] No kanki-armel artifact found in run {run_id}. Available: {names}")
         sys.exit(1)
 
     print(
@@ -96,7 +96,7 @@ def main():
     with zipfile.ZipFile(zip_path, "r") as z:
         z.extractall(build_dir)
     os.remove(zip_path)
-    print(f"[PASS] Extracted artifact to {os.path.join(build_dir, 'ranki-armel')}")
+    print(f"[PASS] Extracted artifact to {os.path.join(build_dir, 'kanki-armel')}")
 
 
 if __name__ == "__main__":

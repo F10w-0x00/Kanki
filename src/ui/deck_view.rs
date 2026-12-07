@@ -122,7 +122,7 @@ impl DeckView {
         draw_hline(cr, 0.0, SCREEN_W as f64, (TOP_BAR_H as f64) - 0.75, 1.5, 0.0);
 
         // Left: Brand + deduplicated root due count
-        draw_text_left(cr, Rect::new(32.0, 0.0, 132.0, TOP_BAR_H as f64), "RAnki", 32.0, true, 0.0, false);
+        draw_text_left(cr, Rect::new(32.0, 0.0, 132.0, TOP_BAR_H as f64), "Kanki", 32.0, true, 0.0, false);
         let sub = lang.deck_due_summary(self.state.total_due);
         draw_text_left(cr, Rect::new(158.0, 2.0, 398.0, TOP_BAR_H as f64), &sub, 23.0, false, 0.35, true);
 

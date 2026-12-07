@@ -1,4 +1,4 @@
-//! Minimalist, power-loss-safe application configuration (config.ini) for RAnki Route B.
+//! Minimalist, power-loss-safe application configuration (config.ini) for Kanki.
 //! Built-in defaults (20s circular focus timer, 20-card auto GC16 refresh) are intentionally
 //! non-configurable in the UI to keep settings radically focused.
 use std::fs;
@@ -48,7 +48,7 @@ impl AppConfig {
     pub fn default_at(path: PathBuf) -> Self {
         Self {
             config_path: path,
-            collection_dir: "/mnt/us/anki_data_test".to_string(),
+            collection_dir: "/mnt/us/anki_data".to_string(),
             hkey: String::new(),
             sync_server: String::new(),
             sync_endpoint_cache: String::new(),
@@ -62,20 +62,25 @@ impl AppConfig {
 
     pub fn load() -> Self {
         let mut candidates = Vec::new();
+        let mut exe_default: Option<PathBuf> = None;
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
-                candidates.push(dir.join("config.ini"));
+                let p = dir.join("config.ini");
+                exe_default = Some(p.clone());
+                candidates.push(p);
             }
         }
-        candidates.push(PathBuf::from("/mnt/us/extensions/ranki-dev/config.ini"));
-        candidates.push(PathBuf::from("D:/extensions/ranki-dev/config.ini"));
+        candidates.push(PathBuf::from("/mnt/us/extensions/kanki/config.ini"));
+        #[cfg(windows)]
+        candidates.push(PathBuf::from("D:/extensions/kanki/config.ini"));
         candidates.push(PathBuf::from("config.ini"));
 
         let path = candidates
             .iter()
             .find(|p| p.exists())
             .cloned()
-            .unwrap_or_else(|| PathBuf::from("/mnt/us/extensions/ranki-dev/config.ini"));
+            .or(exe_default)
+            .unwrap_or_else(|| PathBuf::from("/mnt/us/extensions/kanki/config.ini"));
 
         Self::load_from_path(path)
     }
@@ -227,6 +232,7 @@ impl AppConfig {
             return (col, media, media_db);
         }
 
+        #[cfg(windows)]
         if let Some(stripped) = base_str.strip_prefix("/mnt/us/") {
             let win_str = format!("D:/{}", stripped);
             let win_base = Path::new(&win_str);
@@ -242,6 +248,48 @@ impl AppConfig {
 
         (col, media, media_db)
     }
+}
+
+/// Resolve the `views/` asset directory in strict priority order:
+/// 1. `KANKI_VIEWS_DIR` env override (if it contains `card.html`)
+/// 2. Sibling `<exe_dir>/views` (always beats hardcoded device path so parallel installs never clash)
+/// 3. Device default `/mnt/us/extensions/kanki/views`
+/// 4. `<cwd>/views` fallback
+pub fn resolve_views_dir() -> PathBuf {
+    let env_dir = std::env::var_os("KANKI_VIEWS_DIR").map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let cwd = std::env::current_dir().unwrap_or_default();
+    resolve_views_dir_with(
+        env_dir.as_deref(),
+        exe_dir.as_deref(),
+        Path::new("/mnt/us/extensions/kanki/views"),
+        &cwd,
+    )
+}
+
+pub fn resolve_views_dir_with(
+    env_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    device_default: &Path,
+    cwd: &Path,
+) -> PathBuf {
+    if let Some(dir) = env_dir {
+        if dir.join("card.html").is_file() {
+            return dir.to_path_buf();
+        }
+    }
+    if let Some(dir) = exe_dir {
+        let sibling = dir.join("views");
+        if sibling.join("card.html").is_file() {
+            return sibling;
+        }
+    }
+    if device_default.join("card.html").is_file() {
+        return device_default.to_path_buf();
+    }
+    cwd.join("views")
 }
 
 pub fn clamp_font_size(px: u32) -> u32 {
@@ -545,7 +593,7 @@ mod tests {
     #[test]
     fn defaults_are_safe_and_have_no_hardcoded_secret() {
         let cfg = AppConfig::default_at(PathBuf::from("test.ini"));
-        assert_eq!(cfg.collection_dir, "/mnt/us/anki_data_test");
+        assert_eq!(cfg.collection_dir, "/mnt/us/anki_data");
         assert!(cfg.hkey.is_empty());
         assert_eq!(cfg.font_size_px, 42);
         assert_eq!(cfg.language, UiLang::En);
@@ -557,7 +605,7 @@ mod tests {
         let mut cfg = AppConfig::default_at(PathBuf::from("test.ini"));
         cfg.parse_ini_str(
             "[General]\n\
-             collection_dir=/mnt/us/anki_data_test\n\
+             collection_dir=/mnt/us/anki_data\n\
              hkey=tok_abc123\n\
              sync_server=https://sync.example.com/\n\
              font_size_px=12\n\
@@ -578,7 +626,7 @@ mod tests {
     #[test]
     fn atomic_save_and_reload_roundtrip() {
         let dir = std::env::temp_dir().join(format!(
-            "ranki_cfg_test_{}",
+            "kanki_cfg_test_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -698,6 +746,57 @@ mod tests {
         assert_eq!(
             read_ttf_family_name(&plex).as_deref(),
             Some("IBM Plex Sans")
+        );
+    }
+
+    #[test]
+    fn resolve_views_dir_prioritizes_env_and_sibling_over_device_default() {
+        let root = std::env::temp_dir().join(format!("kanki_views_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let env_views = root.join("env_views");
+        let exe_dir = root.join("install_kanki");
+        let exe_views = exe_dir.join("views");
+        let device_views = root.join("device_views");
+        let cwd = root.join("cwd");
+
+        for d in [&env_views, &exe_views, &device_views] {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join("card.html"), b"<html></html>").unwrap();
+        }
+
+        // 1. KANKI_VIEWS_DIR wins when valid
+        assert_eq!(
+            resolve_views_dir_with(Some(&env_views), Some(&exe_dir), &device_views, &cwd),
+            env_views
+        );
+        // 2. Sibling exe_dir/views beats hardcoded device_default
+        assert_eq!(
+            resolve_views_dir_with(None, Some(&exe_dir), &device_views, &cwd),
+            exe_views
+        );
+        // 3. Falls back to device_default when exe_dir has no views/card.html
+        let empty_exe = root.join("empty_exe");
+        fs::create_dir_all(&empty_exe).unwrap();
+        assert_eq!(
+            resolve_views_dir_with(None, Some(&empty_exe), &device_views, &cwd),
+            device_views
+        );
+        // 4. Falls back to cwd/views when nothing else matches
+        let missing = root.join("nonexistent");
+        assert_eq!(
+            resolve_views_dir_with(None, Some(&empty_exe), &missing, &cwd),
+            cwd.join("views")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn path_to_file_uri_encodes_spaces_hash_and_percent() {
+        let p = Path::new("/mnt/us/extensions/kanki/my #1 100% deck/card.html");
+        assert_eq!(
+            path_to_file_uri(p),
+            "file:///mnt/us/extensions/kanki/my%20%231%20100%25%20deck/card.html"
         );
     }
 }

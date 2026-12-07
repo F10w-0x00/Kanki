@@ -1,4 +1,4 @@
-//! Direct Zero-Copy Official Anki rslib Engine for RAnki Route B
+//! Direct Zero-Copy Official Anki rslib Engine for Kanki
 //! - Card-ID-verified review pipeline (eliminates Again / buried sibling / Undo desync)
 //! - Accurate deduplicated root due totals & official active-queue underline state
 //! - Native Undo, Bury, Suspend, and power-safe SQLite WAL checkpointing

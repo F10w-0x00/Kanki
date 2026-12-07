@@ -10,7 +10,6 @@ pub mod theme;
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
-use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -21,7 +20,9 @@ use crate::anki::sync::{
     spawn_collection_sync, spawn_login, LoginOutcome, SyncMode, SyncOutcome,
 };
 use crate::anki::{AdvanceResult, AnkiService};
-use crate::config::{AppConfig, MAX_FONT_SIZE_PX, MIN_FONT_SIZE_PX};
+use crate::config::{
+    path_to_file_uri, resolve_views_dir, AppConfig, MAX_FONT_SIZE_PX, MIN_FONT_SIZE_PX,
+};
 use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
@@ -115,7 +116,7 @@ where
 
 pub fn run_application() {
     println!("====================================================");
-    println!(" RAnki Route B — Native GTK2/Cairo + MathJax Host   ");
+    println!(" Kanki — Native GTK2/Cairo + MathJax Host           ");
     println!(" Target: Kindle Paperwhite 3 (1072x1448 @ 300 PPI)  ");
     println!("====================================================");
 
@@ -134,7 +135,7 @@ pub fn run_application() {
 
     let views_dir = resolve_views_dir();
     let user_font_css = register_app_fonts(&views_dir, &config);
-    let card_uri = format!("file://{}", views_dir.join("card.html").display());
+    let card_uri = path_to_file_uri(&views_dir.join("card.html"));
 
     unsafe {
         if std::env::var("DISPLAY").map(|v| v.is_empty()).unwrap_or(true) {
@@ -144,7 +145,8 @@ pub fn run_application() {
         gtk_init(&mut 0, ptr::null_mut());
 
         let window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-        let win_title = CString::new("L:A_N:application_ID:ranki.ranki.ranki_O:U_PC:N").unwrap();
+        let win_title =
+            CString::new(format!("L:A_N:application_ID:{}_O:U_PC:N", eink::APP_ID)).unwrap();
         gtk_window_set_title(window, win_title.as_ptr());
         gtk_window_set_default_size(window, SCREEN_W, SCREEN_H);
         gtk_window_set_decorated(window, FALSE);
@@ -250,24 +252,6 @@ pub fn run_application() {
         gtk_main();
         println!("[HOST] Cleanly exited gtk_main().");
     }
-}
-
-fn resolve_views_dir() -> PathBuf {
-    let device_views = PathBuf::from("/mnt/us/extensions/ranki-dev/views");
-    if device_views.join("card.html").exists() {
-        return device_views;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("views");
-            if sibling.join("card.html").exists() {
-                return sibling;
-            }
-        }
-    }
-    std::env::current_dir()
-        .unwrap_or_default()
-        .join("views")
 }
 
 // ============================================================================
@@ -825,7 +809,7 @@ unsafe fn run_choice_dialog(
         .min((SCREEN_H - 120) as f64);
 
     let dialog = gtk_dialog_new();
-    let d_title = CString::new("L:D_N:dialog_ID:ranki.ranki.ranki_PC:N").unwrap();
+    let d_title = CString::new(format!("L:D_N:dialog_ID:{}_PC:N", eink::APP_ID)).unwrap();
     gtk_window_set_title(dialog, d_title.as_ptr());
     gtk_window_set_transient_for(dialog, parent);
     gtk_window_set_position(dialog, GTK_WIN_POS_CENTER_ON_PARENT);
@@ -1160,7 +1144,7 @@ unsafe extern "C" fn on_card_title_notify(
         Ok(s) => s,
         Err(_) => return,
     };
-    if !title.starts_with("RA:") {
+    if !title.starts_with("KA:") {
         return;
     }
     let parts: Vec<&str> = title.splitn(4, ':').collect();

@@ -1,4 +1,4 @@
-/* RAnki Route B — Resident Card Canvas Engine (views/card.js)
+/* Kanki — Resident Card Canvas Engine (views/card.js)
  * Pure MathJax 2.7.9 + Strict ES5 for Kindle PW3 WebKitGTK 1.0 (JavaScriptCore 2012)
  * Zero ES6+, zero post-2012 DOM APIs, zero Emoji, zero localStorage.
  */
@@ -52,11 +52,11 @@
         var token = tokenCounter++;
         var json = JSON.stringify(payload || {});
         if (typeof document !== 'undefined') {
-            document.title = 'RA:' + action + ':' + token + ':' + json;
+            document.title = 'KA:' + action + ':' + token + ':' + json;
         }
         try {
             if (typeof window !== 'undefined' && window.parent && window.parent !== window && window.parent.postMessage) {
-                window.parent.postMessage({ source: 'ranki-card', action: action, token: token, payload: payload || {} }, '*');
+                window.parent.postMessage({ source: 'kanki-card', action: action, token: token, payload: payload || {} }, '*');
             }
         } catch (e) {
             // Ignore cross-origin frame errors in standalone preview
@@ -199,7 +199,7 @@
         var mathBlocks = [];
         var protectedHtml = clean.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$[\s\S]*?\$|\\\([\s\S]*?\\\))/g, function (match) {
             mathBlocks.push(match);
-            return '___RANKI_MATH_' + (mathBlocks.length - 1) + '___';
+            return '___KANKI_MATH_' + (mathBlocks.length - 1) + '___';
         });
 
         // 5. Wrap standalone \ce{...} in inline math delimiters
@@ -247,7 +247,7 @@
         });
 
         // 7. Restore protected math blocks
-        var restored = protectedHtml.replace(/___RANKI_MATH_(\d+)___/g, function (match, idx) {
+        var restored = protectedHtml.replace(/___KANKI_MATH_(\d+)___/g, function (match, idx) {
             return mathBlocks[parseInt(idx, 10)];
         });
 
@@ -937,11 +937,11 @@
         });
     }
 
-    // Optional postMessage bridge so local file:// preview_cards.html can drive CardEngine
+    // Optional postMessage bridge for local iframe testing
     if (typeof window !== 'undefined' && window.addEventListener) {
         window.addEventListener('message', function (ev) {
             var msg = ev && ev.data;
-            if (!msg || msg.target !== 'ranki-card' || !msg.method) return;
+            if (!msg || msg.target !== 'kanki-card' || !msg.method) return;
             if (typeof CardEngine[msg.method] === 'function') {
                 CardEngine[msg.method](msg.arg);
             }

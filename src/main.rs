@@ -1,4 +1,4 @@
-//! RAnki Route B Binary Entry Point
+//! Kanki Binary Entry Point
 mod ffi;
 mod ui;
 

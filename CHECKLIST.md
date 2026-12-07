@@ -10,11 +10,11 @@
 
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
-| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 4 | In Progress |
+| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 0 | Pending |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **4** | **4 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **5** | **5 / 39** |
 
 ---
 
@@ -83,7 +83,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `views/fonts/ibm-plex/`, `views/card.css`, `views/card.js`, `src/config.rs`, `src/ui/theme.rs`
   - **Acceptance Criteria**: Python `fontTools`/table check verifies 0 `fvar` tables and SIL OFL 1.1 license tags on all bundled fonts; unit tests verify default IBM Plex stack, optional `config.ini` font overrides, and fallback when `user_fonts/` is absent.
 
-- [ ] **S0-5: Complete `ranki` -> `Kanki` rebrand & fix `resolve_views_dir()` precedence**
+- [x] **S0-5: Complete `ranki` -> `Kanki` rebrand & fix `resolve_views_dir()` precedence**
   - **Scope**: Rename crate/binary (`kanki` / `kanki-armel`), centralize `eink::APP_ID` (`"com.kanki.app"`) and reuse it in X11 window/dialog titles (`L:A_N:application_ID:com.kanki.app_O:U_PC:N`, `L:D_N:dialog_ID:com.kanki.app_PC:N`) and LIPC calls, update install/log paths (`/mnt/us/extensions/kanki`, default `collection_dir=/mnt/us/anki_data`), update UI brand `"Kanki"`, update IPC markers (`KA:`, `kanki-card`, `___KANKI_MATH_`), percent-encode `file://` card URI (`src/ui/mod.rs:136`), gate `D:/` fallback behind `#[cfg(windows)]` (`src/config.rs:195-206`), and fix `resolve_views_dir()` to check `KANKI_VIEWS_DIR` -> `current_exe().parent()/views` -> `/mnt/us/extensions/kanki/views` -> `./views`.
   - **Targets**: `Cargo.toml`, `src/main.rs`, `src/config.rs`, `src/anki/sync.rs`, `src/ui/{mod,deck_view,eink}.rs`, `views/{card.html,card.js}`, `tools/*`, `.github/workflows/*`
   - **Acceptance Criteria**: `rg -i "ranki"` across `Kanki/` returns hits only in `NOTICE`/`README.md` attribution; unit tests prove `resolve_views_dir()` prioritizes sibling `exe_dir/views` over `/mnt/us/extensions/...` and encodes spaces/`#`/`%` in `file://` URIs.

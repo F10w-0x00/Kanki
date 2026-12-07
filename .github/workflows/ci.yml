@@ -1,4 +1,4 @@
-name: RAnki ARMEL Cross-Compilation CI
+name: Kanki ARMEL Cross-Compilation CI
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    name: Build ranki-armel (Route B + GLIBC <= 2.20 Gate)
+    name: Build kanki-armel (GLIBC <= 2.20 Gate)
     runs-on: ubuntu-22.04
 
     steps:
@@ -21,7 +21,7 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Verify Route B Card Renderer Gates (ES5, Unit Tests, MathJax Bundle & 876 Formulas)
+      - name: Verify Card Renderer Gates (ES5, Unit Tests & MathJax Bundle)
         run: |
           npm ci
           node tools/check_es5.js views/card.js
@@ -31,7 +31,7 @@ jobs:
       - name: Build Builder Docker Image
         run: |
           echo "Building docker image from Dockerfile.armel..."
-          docker build -t ranki-armel-builder -f Dockerfile.armel .
+          docker build -t kanki-armel-builder -f Dockerfile.armel .
 
       - name: Execute Rust Unit Tests & Containerized ARMEL Build Pipeline
         run: |
@@ -39,7 +39,7 @@ jobs:
           chmod +x tools/ci_build_armel.sh
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
-            ranki-armel-builder \
+            kanki-armel-builder \
             /bin/bash /workspace/tools/ci_build_armel.sh 2>&1 | tee build.log
 
       - name: Upload Build Failure Telemetry
@@ -51,17 +51,17 @@ jobs:
 
       - name: Record Build Evidence & Telemetry
         run: |
-          mkdir -p evidence/m0/ci_output
-          file build/ranki-armel > evidence/m0/ci_output/file.txt
-          sha256sum build/ranki-armel > evidence/m0/ci_output/sha256.txt
-          readelf -V build/ranki-armel > evidence/m0/ci_output/readelf_V.txt
-          readelf -d build/ranki-armel > evidence/m0/ci_output/readelf_d.txt
-          readelf -h build/ranki-armel > evidence/m0/ci_output/readelf_h.txt
-          readelf -A build/ranki-armel > evidence/m0/ci_output/readelf_A.txt
+          mkdir -p build/telemetry
+          file build/kanki-armel > build/telemetry/file.txt
+          sha256sum build/kanki-armel > build/telemetry/sha256.txt
+          readelf -V build/kanki-armel > build/telemetry/readelf_V.txt
+          readelf -d build/kanki-armel > build/telemetry/readelf_d.txt
+          readelf -h build/kanki-armel > build/telemetry/readelf_h.txt
+          readelf -A build/kanki-armel > build/telemetry/readelf_A.txt
 
-      - name: Upload Binary Artifact (ranki-armel)
+      - name: Upload Binary Artifact (kanki-armel)
         uses: actions/upload-artifact@v4
         with:
-          name: ranki-armel
-          path: build/ranki-armel
+          name: kanki-armel
+          path: build/kanki-armel
           if-no-files-found: error

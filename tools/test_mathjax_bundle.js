@@ -13,7 +13,7 @@ var assert = require('assert');
 var repoRoot = path.resolve(__dirname, '..');
 var mjRoot = path.join(repoRoot, 'views', 'mathjax');
 
-console.log('=== RAnki Route B MathJax 2.7.9 Bundle & 876-Formula Gate ===');
+console.log('=== Kanki MathJax 2.7.9 Bundle & Synthetic Formula Gate ===');
 
 // 1. Verify core MathJax files and required STEM/chemistry extensions
 var requiredFiles = [
@@ -67,7 +67,7 @@ var benchCases = JSON.parse(fs.readFileSync(benchPath, 'utf8')).cases || [];
 assert.ok(benchCases.length >= 38, 'Expected >= 38 torture benchmark cases');
 for (var b = 0; b < benchCases.length; b++) {
     var outB = pp(benchCases[b].formatted || benchCases[b].latex || '');
-    assert.ok(outB.length > 0 && outB.indexOf('___RANKI_MATH_') === -1, 'Benchmark #' + benchCases[b].index + ' corrupted during preprocess');
+    assert.ok(outB.length > 0 && outB.indexOf('___KANKI_MATH_') === -1, 'Benchmark #' + benchCases[b].index + ' corrupted during preprocess');
 }
 console.log('[PASS] All ' + benchCases.length + ' STEM torture benchmark formulas passed preprocessing intact.');
 
@@ -79,7 +79,7 @@ for (var u = 0; u < synthFormulas.length; u++) {
     var expr = (typeof synthFormulas[u] === 'string') ? synthFormulas[u] : (synthFormulas[u].tex || synthFormulas[u].expr || '');
     var wrapped = '\\(' + expr + '\\)';
     var outU = pp(wrapped);
-    assert.ok(outU.indexOf('___RANKI_MATH_') === -1 && outU.length >= 4, 'Synthetic formula #' + u + ' corrupted during preprocess');
+    assert.ok(outU.indexOf('___KANKI_MATH_') === -1 && outU.length >= 4, 'Synthetic formula #' + u + ' corrupted during preprocess');
 }
 console.log('[PASS] All ' + synthFormulas.length + ' synthetic STEM formulas passed preprocessing intact (total: ' + (benchCases.length + synthFormulas.length) + ').');
 console.log('=== ALL MATHJAX BUNDLE & FORMULA GATES PASSED ===');

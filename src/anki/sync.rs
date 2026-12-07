@@ -103,7 +103,7 @@ pub fn format_sync_error(lang: UiLang, action: &str, err: &AnkiError) -> String 
                 }
                 _ => format!("{}: Sync error, see log for details", action),
             },
-            _ => format!("{}, see ranki_dev_stdout.log", action),
+            _ => format!("{}, see kanki.log", action),
         },
         UiLang::Zh => match err {
             AnkiError::NetworkError { source } => match source.kind {
@@ -126,7 +126,7 @@ pub fn format_sync_error(lang: UiLang, action: &str, err: &AnkiError) -> String 
                 }
                 _ => format!("{}：同步协议错误，请查看日志", action),
             },
-            _ => format!("{}，请查看 ranki_dev_stdout.log", action),
+            _ => format!("{}，请查看 kanki.log", action),
         },
     }
 }

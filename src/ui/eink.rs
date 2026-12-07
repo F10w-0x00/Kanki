@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-pub const APP_ID: &str = "ranki.ranki.ranki";
+pub const APP_ID: &str = "com.kanki.app";
 
 pub fn open_keyboard() {
     if !Path::new("/usr/bin/lipc-set-prop").exists() {

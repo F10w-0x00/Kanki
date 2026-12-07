@@ -1,4 +1,4 @@
-//! Minimalist bilingual UI localization (English default, Chinese optional) for RAnki Route B.
+//! Minimalist bilingual UI localization (English default, Chinese optional) for Kanki.
 //! Strict zero-emoji ASCII/UTF-8 text so Kindle OS 5.14.3 never renders tofu boxes.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
