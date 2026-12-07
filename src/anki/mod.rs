@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use anki::card::{CardId, CardQueueNumber};
 use anki::collection::{Collection, CollectionBuilder};
 use anki::decks::DeckId;
+use anki::ops::Op;
 use anki::scheduler::answering::{CardAnswer, Rating};
 use anki::scheduler::states::SchedulingStates;
 use anki::timestamp::{TimestampMillis, TimestampSecs};
@@ -256,7 +257,8 @@ impl AnkiService {
         self.col
             .as_ref()
             .and_then(|c| c.can_undo())
-            .is_some()
+            .map(|op| matches!(op, Op::AnswerCard | Op::Bury | Op::Suspend))
+            .unwrap_or(false)
     }
 
     pub fn get_deck_list_data(&mut self) -> Result<DeckListData, String> {
@@ -301,13 +303,48 @@ impl AnkiService {
     }
 
     pub fn enter_deck(&mut self, deck_id: i64) -> Result<AdvanceResult, String> {
-        {
+        let switched_deck = {
             let col = self.col.as_mut().ok_or("Collection not open")?;
-            col.set_current_deck(DeckId(deck_id))
-                .map_err(|e| format!("Failed to select deck {}: {:?}", deck_id, e))?;
+            let target = DeckId(deck_id);
+            if col
+                .get_deck(target)
+                .map_err(|e| format!("Failed to look up deck {}: {:?}", deck_id, e))?
+                .is_none()
+            {
+                return Err(format!("Deck {} not found", deck_id));
+            }
+            let cur_id = col
+                .get_current_deck()
+                .map(|d| d.id)
+                .unwrap_or(DeckId(1));
+            if cur_id != target {
+                // Persist `curDeck` in-place without an undoable `Op::SetCurrentDeck` step
+                // and without bumping `col.mod` or marking `config.usn` dirty on read-only browse.
+                col.storage
+                    .db()
+                    .execute_batch(&format!(
+                        "INSERT OR REPLACE INTO config (key, usn, mtime_secs, val) \
+                         VALUES ('curDeck', \
+                                 COALESCE((SELECT usn FROM config WHERE key = 'curDeck'), 0), \
+                                 COALESCE((SELECT mtime_secs FROM config WHERE key = 'curDeck'), 0), \
+                                 CAST('{}' AS BLOB));",
+                        deck_id
+                    ))
+                    .map_err(|e| format!("Failed to select deck {}: {:?}", deck_id, e))?;
+                // Explicitly invalidate rslib's cached study queues (and any prior-deck undo state)
+                // via a zero-write rolled-back transaction so `col.mod` stays completely untouched.
+                let _ = col.rename_deck(DeckId(-1), "");
+                true
+            } else {
+                false
+            }
+        };
+        println!("[ANKI] Selected deck {} (switched={})", deck_id, switched_deck);
+        let adv = self.advance_after_mutation(None)?;
+        if switched_deck {
+            self.wal_checkpoint()?;
         }
-        println!("[ANKI] Selected deck {}", deck_id);
-        self.advance_after_mutation(None)
+        Ok(adv)
     }
 
     pub fn rate_card(
@@ -397,6 +434,9 @@ impl AnkiService {
     }
 
     pub fn undo(&mut self) -> Result<AdvanceResult, String> {
+        if !self.can_undo() {
+            return Err("No review action to undo".to_string());
+        }
         {
             let col = self.col.as_mut().ok_or("Collection not open")?;
             col.undo()
@@ -965,5 +1005,102 @@ mod tests {
 
         svc.close_collection();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enter_deck_isolates_undo_preserves_mod_and_rebuilds_queue() {
+        let mut svc = AnkiService::new();
+        svc.open_in_memory().expect("open in-memory collection");
+        let (deck_a_id, deck_b_id) = {
+            let col = svc.collection_mut().unwrap();
+            let deck_a = col.get_or_create_normal_deck("DeckA").unwrap();
+            let deck_b = col.get_or_create_normal_deck("DeckB").unwrap();
+            let nts = col.get_all_notetypes().unwrap();
+            let basic = nts
+                .iter()
+                .find(|nt| {
+                    matches!(nt.config.kind(), anki::notetype::NotetypeKind::Normal)
+                        && nt.fields.len() >= 2
+                })
+                .cloned()
+                .expect("basic notetype");
+            for (did, prefix) in [(deck_a.id, "DeckA_Q"), (deck_b.id, "DeckB_Q")] {
+                for i in 1..=2 {
+                    let mut note = basic.new_note();
+                    note.set_field(0, format!("{}{}", prefix, i)).unwrap();
+                    note.set_field(1, format!("Ans{}", i)).unwrap();
+                    col.add_note(&mut note, did).unwrap();
+                }
+            }
+            (deck_a.id.0, deck_b.id.0)
+        };
+
+        let col_mod = |s: &mut AnkiService| -> i64 {
+            s.collection_mut()
+                .unwrap()
+                .storage
+                .db()
+                .query_row("SELECT mod FROM col", [], |row| row.get(0))
+                .unwrap()
+        };
+        let mod_before = col_mod(&mut svc);
+
+        // 1. Enter Deck A (read-only): must NOT enable undo and must NOT bump col.mod
+        match svc.enter_deck(deck_a_id).unwrap() {
+            AdvanceResult::RenderImmediate {
+                current,
+                can_undo,
+                deck_name,
+                ..
+            } => {
+                assert_eq!(deck_name, "DeckA");
+                assert!(current.question_html.contains("DeckA_Q"));
+                assert!(!can_undo);
+            }
+            other => panic!("Expected DeckA card, got {:?}", other),
+        }
+        assert!(!svc.can_undo(), "entering DeckA must not pollute undo stack");
+        assert_eq!(col_mod(&mut svc), mod_before, "entering DeckA must not bump col.mod");
+
+        // 2. Switch to Deck B (read-only): must invalidate/rebuild queue, keep can_undo == false, preserve col.mod
+        let b1 = match svc.enter_deck(deck_b_id).unwrap() {
+            AdvanceResult::RenderImmediate {
+                current,
+                can_undo,
+                deck_name,
+                ..
+            } => {
+                assert_eq!(deck_name, "DeckB");
+                assert!(
+                    current.question_html.contains("DeckB_Q"),
+                    "study queue must rebuild for DeckB (got {:?})",
+                    current.question_html
+                );
+                assert!(!can_undo);
+                current.card_id
+            }
+            other => panic!("Expected DeckB card, got {:?}", other),
+        };
+        assert!(!svc.can_undo(), "switching to DeckB must not pollute undo stack");
+        assert_eq!(col_mod(&mut svc), mod_before, "switching to DeckB must not bump col.mod");
+
+        // 3. Rate 1 card in Deck B -> can_undo becomes true; undo restores b1 in DeckB without jumping to DeckA
+        let _ = svc.rate_card(b1, Rating::Easy, None).unwrap();
+        assert!(svc.can_undo(), "rating a card in DeckB must enable undo");
+
+        match svc.undo().unwrap() {
+            AdvanceResult::RenderImmediate {
+                current,
+                can_undo,
+                deck_name,
+                ..
+            } => {
+                assert_eq!(deck_name, "DeckB", "undo must stay in DeckB, never jump to DeckA");
+                assert_eq!(current.card_id, b1, "undo must restore DeckB card b1");
+                assert!(!can_undo, "no stale Op::SetCurrentDeck undo entry should remain");
+            }
+            other => panic!("Expected RenderImmediate restoring b1, got {:?}", other),
+        }
+        assert!(!svc.can_undo());
     }
 }

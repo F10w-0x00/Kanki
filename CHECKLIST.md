@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 1 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **17** | **17 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **18** | **18 / 39** |
 
 ---
 
@@ -196,7 +196,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `views/card.js`, `src/ui/mod.rs`
   - **Acceptance Criteria**: `tools/test_card_engine.js` verifies flipping mid-back-render waits for atomic reveal and emits 1 `FLIP_DONE` (no duplicate `PAGE_STATE`); host test verifies queuing `renderImmediate` followed by `pageScroll` before `CARD_READY` preserves both in order.
 
-- [ ] **P1-8: Fix `Op::SetCurrentDeck` undo pollution & read-only deck-browsing DB writes**
+- [x] **P1-8: Fix `Op::SetCurrentDeck` undo pollution & read-only deck-browsing DB writes**
   - **Scope**: Avoid calling `col.set_current_deck()`'s undoable transaction when merely opening a deck for study (or only persist `curDeck` via non-undoable config update when a review mutation actually occurs, while explicitly invalidating `card_queues` on deck switch per verifier caveat in `#11`), and filter `AnkiService::can_undo()` strictly to review actions (`Op::AnswerCard`, `Op::Bury`, `Op::Suspend`).
   - **Targets**: `src/anki/mod.rs`
   - **Acceptance Criteria**: Unit test enters Deck A -> switches to Deck B -> asserts `can_undo() == false` and `col.mod` is unchanged on read-only enter/exit -> rates 1 card in Deck B -> asserts `can_undo() == true` -> calls `undo()` -> asserts Deck B card is restored without jumping back to Deck A.
