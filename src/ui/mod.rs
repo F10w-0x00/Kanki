@@ -76,6 +76,7 @@ struct AppController {
 
     config: AppConfig,
     anki: AnkiService,
+    user_font_css: String,
     needs_clean_refresh: bool,
     pending_refresh_timer: Option<guint>,
     settings_return_page: i32,
@@ -132,7 +133,7 @@ pub fn run_application() {
     }
 
     let views_dir = resolve_views_dir();
-    register_app_fonts(&views_dir);
+    let user_font_css = register_app_fonts(&views_dir, &config);
     let card_uri = format!("file://{}", views_dir.join("card.html").display());
 
     unsafe {
@@ -230,6 +231,7 @@ pub fn run_application() {
                 settings_view,
                 config,
                 anki,
+                user_font_css,
                 needs_clean_refresh: false,
                 pending_refresh_timer: None,
                 settings_return_page: PAGE_DECKS,
@@ -292,7 +294,8 @@ fn push_card_config_to_webview() {
     let info = with_app_ref(|app| {
         let json = serde_json::json!({
             "font_size_px": app.config.font_size_px,
-            "lang": app.config.language.as_code()
+            "lang": app.config.language.as_code(),
+            "user_font_css": app.user_font_css
         })
         .to_string();
         let script = format!("if(window.CardEngine){{window.CardEngine.setConfig({});}}", json);

@@ -2,7 +2,11 @@
 use std::f64::consts::PI;
 use std::ffi::{c_void, CString};
 use std::path::Path;
+use std::sync::OnceLock;
 
+use crate::config::{
+    read_ttf_family_name, resolve_font_overrides, AppConfig, STOCK_KINDLE_CJK_DIRS,
+};
 use crate::ffi::cairo::*;
 
 pub const SCREEN_W: i32 = 1072;
@@ -12,8 +16,26 @@ pub const BOTTOM_BAR_H: i32 = 128;
 pub const DECK_FOOTER_H: i32 = 112;
 pub const TIMER_SIZE: i32 = 54;
 
-pub const FONT_FAMILY: &str = "Anthropic Sans Web, SonyReader Ming, Serif";
-pub const FONT_FAMILY_MONO: &str = "Anthropic Mono Web, SonyReader Ming, Serif";
+pub const FONT_FAMILY: &str = "IBM Plex Sans, Songti SC, STSong, Droid Sans Fallback, Serif";
+pub const FONT_FAMILY_MONO: &str =
+    "IBM Plex Mono, Songti SC, STSong, Droid Sans Fallback, Monospace";
+
+static UI_FONT_SANS: OnceLock<String> = OnceLock::new();
+static UI_FONT_MONO: OnceLock<String> = OnceLock::new();
+
+pub fn ui_font_family() -> &'static str {
+    UI_FONT_SANS
+        .get()
+        .map(String::as_str)
+        .unwrap_or(FONT_FAMILY)
+}
+
+pub fn ui_font_family_mono() -> &'static str {
+    UI_FONT_MONO
+        .get()
+        .map(String::as_str)
+        .unwrap_or(FONT_FAMILY_MONO)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rect {
@@ -33,28 +55,92 @@ impl Rect {
     }
 }
 
-/// Register local Anthropic Sans / Mono (including static Bold weights!) & Kindle SonyReader Ming
-/// fonts with Fontconfig so PangoCairo renders razor-sharp paper-book typography without fake-bold blur.
-pub fn register_app_fonts(views_dir: &Path) {
-    let candidates = [
-        views_dir.join("fonts/anthropic/AnthropicSans-Regular.ttf"),
-        views_dir.join("fonts/anthropic/AnthropicSans-Bold.ttf"),
-        views_dir.join("fonts/anthropic/AnthropicSans-Italic.ttf"),
-        views_dir.join("fonts/anthropic/AnthropicMono-Regular.ttf"),
-        views_dir.join("fonts/anthropic/AnthropicMono-Bold.ttf"),
-        Path::new("/mnt/us/fonts/SonyReader Ming.ttf").to_path_buf(),
-    ];
+fn register_fontconfig_file(path: &Path) {
+    if !path.is_file() {
+        return;
+    }
+    if let Ok(c_path) = CString::new(path.to_string_lossy().as_bytes()) {
+        unsafe {
+            let ok = FcConfigAppFontAddFile(std::ptr::null_mut(), c_path.as_ptr());
+            println!("[FONT] Fontconfig register {:?} -> {}", path, ok != 0);
+        }
+    }
+}
 
-    for p in &candidates {
-        if p.exists() {
-            if let Ok(c_path) = CString::new(p.to_string_lossy().as_bytes()) {
-                unsafe {
-                    let ok = FcConfigAppFontAddFile(std::ptr::null_mut(), c_path.as_ptr());
-                    println!("[FONT] Fontconfig register {:?} -> {}", p, ok != 0);
-                }
+/// Register bundled static IBM Plex Sans & Mono (SIL OFL 1.1), optional private local user fonts
+/// (`<install_dir>/user_fonts/` or `config.ini` `font_*_path`), and stock Kindle CJK fallbacks.
+/// Returns dynamic `@font-face` override CSS for the resident card WebView (empty if none).
+pub fn register_app_fonts(views_dir: &Path, cfg: &AppConfig) -> String {
+    let bundled = [
+        views_dir.join("fonts/ibm-plex/IBMPlexSans-Regular.ttf"),
+        views_dir.join("fonts/ibm-plex/IBMPlexSans-Italic.ttf"),
+        views_dir.join("fonts/ibm-plex/IBMPlexSans-Bold.ttf"),
+        views_dir.join("fonts/ibm-plex/IBMPlexMono-Regular.ttf"),
+        views_dir.join("fonts/ibm-plex/IBMPlexMono-Bold.ttf"),
+    ];
+    for p in &bundled {
+        register_fontconfig_file(p);
+    }
+
+    let install_dir = views_dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let overrides = resolve_font_overrides(install_dir, cfg);
+    for p in overrides.all_fontconfig_files() {
+        register_fontconfig_file(&p);
+    }
+
+    // Stock Kindle OS CJK fallback probe (logs presence without bundling proprietary CJK fonts)
+    if overrides.cjk.is_none() {
+        for dir in STOCK_KINDLE_CJK_DIRS {
+            let p = Path::new(dir);
+            if p.exists() {
+                println!("[FONT] Using stock Kindle CJK font source {:?}", p);
+                break;
             }
         }
     }
+
+    let user_sans = overrides
+        .sans_regular
+        .as_deref()
+        .and_then(read_ttf_family_name);
+    let user_mono = overrides
+        .mono_regular
+        .as_deref()
+        .and_then(read_ttf_family_name);
+    let user_cjk = overrides.cjk.as_deref().and_then(read_ttf_family_name);
+
+    let mut sans_stack = Vec::new();
+    if let Some(ref f) = user_sans {
+        sans_stack.push(f.as_str());
+    }
+    sans_stack.push("IBM Plex Sans");
+    if let Some(ref f) = user_cjk {
+        sans_stack.push(f.as_str());
+    }
+    sans_stack.push("Songti SC");
+    sans_stack.push("STSong");
+    sans_stack.push("Droid Sans Fallback");
+    sans_stack.push("Serif");
+    let _ = UI_FONT_SANS.set(sans_stack.join(", "));
+
+    let mut mono_stack = Vec::new();
+    if let Some(ref f) = user_mono {
+        mono_stack.push(f.as_str());
+    }
+    mono_stack.push("IBM Plex Mono");
+    if let Some(ref f) = user_cjk {
+        mono_stack.push(f.as_str());
+    }
+    mono_stack.push("Songti SC");
+    mono_stack.push("STSong");
+    mono_stack.push("Droid Sans Fallback");
+    mono_stack.push("Monospace");
+    let _ = UI_FONT_MONO.set(mono_stack.join(", "));
+
+    overrides.build_webview_font_css()
 }
 
 /// Create an absolute-pixel-sized PangoFontDescription for a specific font family stack.
@@ -76,7 +162,7 @@ pub unsafe fn make_font_desc_for(family: &str, px: f64, bold: bool) -> *mut Pang
 
 /// Create an absolute-pixel-sized PangoFontDescription (DPI-independent on KPW3 X11!)
 pub unsafe fn make_font_desc(px: f64, bold: bool) -> *mut PangoFontDescription {
-    make_font_desc_for(FONT_FAMILY, px, bold)
+    make_font_desc_for(ui_font_family(), px, bold)
 }
 
 pub unsafe fn fill_white(cr: *mut cairo_t) {
@@ -175,7 +261,7 @@ pub unsafe fn draw_text_centered(
     bold: bool,
     gray: f64,
 ) {
-    draw_text_centered_for(cr, r, text, FONT_FAMILY, px, bold, gray);
+    draw_text_centered_for(cr, r, text, ui_font_family(), px, bold, gray);
 }
 
 /// Draw left-aligned wrapped multi-line text starting at `(x, y)` within `max_w`, returning pixel height.
@@ -281,7 +367,7 @@ pub unsafe fn draw_text_left(
     gray: f64,
     ellipsize: bool,
 ) -> (i32, i32) {
-    draw_text_left_for(cr, r, text, FONT_FAMILY, px, bold, gray, ellipsize)
+    draw_text_left_for(cr, r, text, ui_font_family(), px, bold, gray, ellipsize)
 }
 
 /// Draw right-aligned text vertically centered inside `r` with explicit font family.
@@ -327,5 +413,5 @@ pub unsafe fn draw_text_right(
     bold: bool,
     gray: f64,
 ) {
-    draw_text_right_for(cr, r, text, FONT_FAMILY, px, bold, gray);
+    draw_text_right_for(cr, r, text, ui_font_family(), px, bold, gray);
 }

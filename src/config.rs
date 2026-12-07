@@ -22,7 +22,27 @@ pub struct AppConfig {
     pub sync_endpoint_cache: String,
     pub font_size_px: u32,
     pub language: UiLang,
+    pub font_sans_path: String,
+    pub font_mono_path: String,
+    pub font_cjk_path: String,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FontOverridePaths {
+    pub sans_regular: Option<PathBuf>,
+    pub sans_italic: Option<PathBuf>,
+    pub sans_bold: Option<PathBuf>,
+    pub mono_regular: Option<PathBuf>,
+    pub mono_bold: Option<PathBuf>,
+    pub cjk: Option<PathBuf>,
+    pub extra_files: Vec<PathBuf>,
+}
+
+/// Stock Kindle OS CJK font directories checked as fallback when no private CJK font is configured.
+pub const STOCK_KINDLE_CJK_DIRS: &[&str] = &[
+    "/var/local/font/mnt/zh-Hans_font",
+    "/usr/java/lib/fonts",
+];
 
 impl AppConfig {
     pub fn default_at(path: PathBuf) -> Self {
@@ -34,6 +54,9 @@ impl AppConfig {
             sync_endpoint_cache: String::new(),
             font_size_px: DEFAULT_FONT_SIZE_PX,
             language: UiLang::En,
+            font_sans_path: String::new(),
+            font_mono_path: String::new(),
+            font_cjk_path: String::new(),
         }
     }
 
@@ -109,6 +132,15 @@ impl AppConfig {
                     "language" => {
                         self.language = UiLang::from_code(val);
                     }
+                    "font_sans_path" => {
+                        self.font_sans_path = val.to_string();
+                    }
+                    "font_mono_path" => {
+                        self.font_mono_path = val.to_string();
+                    }
+                    "font_cjk_path" => {
+                        self.font_cjk_path = val.to_string();
+                    }
                     _ => {}
                 }
             }
@@ -143,13 +175,16 @@ impl AppConfig {
 
     pub fn serialize_ini(&self) -> String {
         format!(
-            "[General]\ncollection_dir={}\nhkey={}\nsync_server={}\nsync_endpoint_cache={}\nfont_size_px={}\nlanguage={}\n",
+            "[General]\ncollection_dir={}\nhkey={}\nsync_server={}\nsync_endpoint_cache={}\nfont_size_px={}\nlanguage={}\nfont_sans_path={}\nfont_mono_path={}\nfont_cjk_path={}\n",
             self.collection_dir,
             self.hkey,
             self.sync_server,
             self.sync_endpoint_cache,
             clamp_font_size(self.font_size_px),
-            self.language.as_code()
+            self.language.as_code(),
+            self.font_sans_path,
+            self.font_mono_path,
+            self.font_cjk_path
         )
     }
 
@@ -211,6 +246,296 @@ impl AppConfig {
 
 pub fn clamp_font_size(px: u32) -> u32 {
     px.clamp(MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX)
+}
+
+/// Convert a local filesystem path into a percent-encoded `file://` URI safe for WebKitGTK 1.0.
+pub fn path_to_file_uri(path: &Path) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(normalized.len() + 16);
+    for b in normalized.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                encoded.push(b as char);
+            }
+            _ => {
+                encoded.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    if encoded.starts_with('/') {
+        format!("file://{}", encoded)
+    } else {
+        format!("file:///{}", encoded)
+    }
+}
+
+/// Read the embedded TrueType/OpenType family name (preferring NameID 16 over NameID 1).
+pub fn read_ttf_family_name(path: &Path) -> Option<String> {
+    let data = fs::read(path).ok()?;
+    if data.len() < 12 {
+        return None;
+    }
+    let sig = &data[0..4];
+    if sig != b"\x00\x01\x00\x00" && sig != b"OTTO" {
+        return None;
+    }
+    let num_tables = u16::from_be_bytes([data[4], data[5]]) as usize;
+    let mut name_tbl: Option<&[u8]> = None;
+    for i in 0..num_tables {
+        let off = 12 + i * 16;
+        if off + 16 > data.len() {
+            break;
+        }
+        if &data[off..off + 4] == b"name" {
+            let tbl_off =
+                u32::from_be_bytes([data[off + 8], data[off + 9], data[off + 10], data[off + 11]])
+                    as usize;
+            let tbl_len = u32::from_be_bytes([
+                data[off + 12],
+                data[off + 13],
+                data[off + 14],
+                data[off + 15],
+            ]) as usize;
+            name_tbl = tbl_off
+                .checked_add(tbl_len)
+                .and_then(|end| data.get(tbl_off..end));
+            break;
+        }
+    }
+    let tbl = name_tbl?;
+    if tbl.len() < 6 {
+        return None;
+    }
+    let count = u16::from_be_bytes([tbl[2], tbl[3]]) as usize;
+    let str_off = u16::from_be_bytes([tbl[4], tbl[5]]) as usize;
+
+    let mut typo_fam: Option<String> = None;
+    let mut legacy_fam: Option<String> = None;
+    for i in 0..count {
+        let rec = 6 + i * 12;
+        if rec + 12 > tbl.len() {
+            break;
+        }
+        let pid = u16::from_be_bytes([tbl[rec], tbl[rec + 1]]);
+        let nid = u16::from_be_bytes([tbl[rec + 6], tbl[rec + 7]]);
+        if nid != 1 && nid != 16 {
+            continue;
+        }
+        let len = u16::from_be_bytes([tbl[rec + 8], tbl[rec + 9]]) as usize;
+        let soff = u16::from_be_bytes([tbl[rec + 10], tbl[rec + 11]]) as usize;
+        let start = match str_off.checked_add(soff) {
+            Some(s) => s,
+            None => continue,
+        };
+        let end = match start.checked_add(len) {
+            Some(e) => e,
+            None => continue,
+        };
+        let raw = match tbl.get(start..end) {
+            Some(r) => r,
+            None => continue,
+        };
+        let decoded = if pid == 0 || pid == 3 {
+            let units: Vec<u16> = raw
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+        } else {
+            raw.iter().map(|&b| b as char).collect()
+        };
+        let trimmed = decoded.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if nid == 16 && typo_fam.is_none() {
+            typo_fam = Some(trimmed);
+        } else if nid == 1 && legacy_fam.is_none() {
+            legacy_fam = Some(trimmed);
+        }
+    }
+    typo_fam.or(legacy_fam)
+}
+
+fn is_fontconfig_font(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("ttf" | "otf" | "ttc")
+    )
+}
+
+fn is_supported_user_font(path: &Path) -> bool {
+    is_fontconfig_font(path)
+        || matches!(
+            path.extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .as_deref(),
+            Some("woff")
+        )
+}
+
+fn set_slot_preferring_ttf(slot: &mut Option<PathBuf>, candidate: PathBuf) {
+    match slot {
+        None => *slot = Some(candidate),
+        Some(existing) if !is_fontconfig_font(existing) && is_fontconfig_font(&candidate) => {
+            *slot = Some(candidate);
+        }
+        _ => {}
+    }
+}
+
+fn resolve_explicit_font(install_dir: &Path, raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = PathBuf::from(trimmed);
+    let full = if candidate.is_absolute() {
+        candidate
+    } else {
+        install_dir.join(candidate)
+    };
+    if full.is_file() {
+        Some(full)
+    } else {
+        None
+    }
+}
+
+/// Auto-discover private user fonts in `<install_dir>/user_fonts/` and apply optional
+/// `config.ini` overrides (`font_sans_path`, `font_mono_path`, `font_cjk_path`).
+pub fn resolve_font_overrides(install_dir: &Path, cfg: &AppConfig) -> FontOverridePaths {
+    let mut out = FontOverridePaths::default();
+    let user_dir = install_dir.join("user_fonts");
+    if let Ok(entries) = fs::read_dir(&user_dir) {
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && is_supported_user_font(p))
+            .collect();
+        files.sort();
+
+        for path in files {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            if stem.contains("mono") {
+                if stem.contains("bold") {
+                    set_slot_preferring_ttf(&mut out.mono_bold, path);
+                } else {
+                    set_slot_preferring_ttf(&mut out.mono_regular, path);
+                }
+            } else if stem.contains("cjk")
+                || stem.contains("ming")
+                || stem.contains("song")
+                || stem.contains("hei")
+                || stem.contains("han")
+                || stem.contains("kai")
+                || stem.contains("fang")
+                || stem.contains("serif")
+            {
+                set_slot_preferring_ttf(&mut out.cjk, path);
+            } else if stem.contains("italic") || stem.contains("oblique") {
+                set_slot_preferring_ttf(&mut out.sans_italic, path);
+            } else if stem.contains("bold") {
+                set_slot_preferring_ttf(&mut out.sans_bold, path);
+            } else if out.sans_regular.is_none() || stem.contains("sans") || stem.contains("regular")
+            {
+                set_slot_preferring_ttf(&mut out.sans_regular, path);
+            } else if is_fontconfig_font(&path) {
+                out.extra_files.push(path);
+            }
+        }
+    }
+
+    if let Some(p) = resolve_explicit_font(install_dir, &cfg.font_sans_path) {
+        out.sans_regular = Some(p);
+    }
+    if let Some(p) = resolve_explicit_font(install_dir, &cfg.font_mono_path) {
+        out.mono_regular = Some(p);
+    }
+    if let Some(p) = resolve_explicit_font(install_dir, &cfg.font_cjk_path) {
+        out.cjk = Some(p);
+    }
+    out
+}
+
+impl FontOverridePaths {
+    pub fn all_fontconfig_files(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        for p in [
+            &self.sans_regular,
+            &self.sans_italic,
+            &self.sans_bold,
+            &self.mono_regular,
+            &self.mono_bold,
+            &self.cjk,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if is_fontconfig_font(p) && !files.contains(p) {
+                files.push(p.clone());
+            }
+        }
+        for p in &self.extra_files {
+            if is_fontconfig_font(p) && !files.contains(p) {
+                files.push(p.clone());
+            }
+        }
+        files
+    }
+
+    pub fn build_webview_font_css(&self) -> String {
+        let mut css = String::new();
+        let mut push_face = |family: &str, weight: &str, style: &str, path: &Path| {
+            let fmt = match path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("woff") => "woff",
+                Some("otf") => "opentype",
+                _ => "truetype",
+            };
+            css.push_str(&format!(
+                "@font-face {{ font-family: '{}'; src: url('{}') format('{}'); font-weight: {}; font-style: {}; }}\n",
+                family,
+                path_to_file_uri(path),
+                fmt,
+                weight,
+                style
+            ));
+        };
+
+        if let Some(ref p) = self.sans_regular {
+            push_face("Kanki User Sans", "normal", "normal", p);
+        }
+        if let Some(ref p) = self.sans_italic {
+            push_face("Kanki User Sans", "normal", "italic", p);
+        }
+        if let Some(ref p) = self.sans_bold {
+            push_face("Kanki User Sans", "bold", "normal", p);
+        }
+        if let Some(ref p) = self.mono_regular {
+            push_face("Kanki User Mono", "normal", "normal", p);
+        }
+        if let Some(ref p) = self.mono_bold {
+            push_face("Kanki User Mono", "bold", "normal", p);
+        }
+        if let Some(ref p) = self.cjk {
+            push_face("Kanki User CJK", "normal", "normal", p);
+        }
+        css
+    }
 }
 
 #[cfg(test)]
@@ -300,5 +625,79 @@ mod tests {
         cfg.clear_sync_auth();
         assert!(cfg.hkey.is_empty());
         assert!(cfg.sync_endpoint_cache.is_empty());
+    }
+
+    #[test]
+    fn font_overrides_default_empty_when_user_fonts_absent() {
+        let dir = std::env::temp_dir().join(format!("kanki_font_empty_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let cfg = AppConfig::default_at(dir.join("config.ini"));
+        let overrides = resolve_font_overrides(&dir, &cfg);
+        assert_eq!(overrides, FontOverridePaths::default());
+        assert!(overrides.all_fontconfig_files().is_empty());
+        assert!(overrides.build_webview_font_css().is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn font_overrides_auto_discover_user_fonts_and_config_precedence() {
+        let dir = std::env::temp_dir().join(format!("kanki_font_ovr_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let udir = dir.join("user_fonts");
+        fs::create_dir_all(&udir).unwrap();
+
+        let sans_reg = udir.join("CustomSans-Regular.ttf");
+        let sans_bold = udir.join("CustomSans-Bold.ttf");
+        let sans_ital = udir.join("CustomSans-Italic.ttf");
+        let mono_reg = udir.join("CustomMono-Regular.ttf");
+        let mono_bold = udir.join("CustomMono-Bold.ttf");
+        let cjk_font = udir.join("My CJK Ming.ttf");
+        let explicit_sans = dir.join("ExplicitSans.ttf");
+        for p in [
+            &sans_reg,
+            &sans_bold,
+            &sans_ital,
+            &mono_reg,
+            &mono_bold,
+            &cjk_font,
+            &explicit_sans,
+        ] {
+            fs::write(p, b"dummy").unwrap();
+        }
+
+        let mut cfg = AppConfig::default_at(dir.join("config.ini"));
+        let discovered = resolve_font_overrides(&dir, &cfg);
+        assert_eq!(discovered.sans_regular.as_ref(), Some(&sans_reg));
+        assert_eq!(discovered.sans_bold.as_ref(), Some(&sans_bold));
+        assert_eq!(discovered.sans_italic.as_ref(), Some(&sans_ital));
+        assert_eq!(discovered.mono_regular.as_ref(), Some(&mono_reg));
+        assert_eq!(discovered.mono_bold.as_ref(), Some(&mono_bold));
+        assert_eq!(discovered.cjk.as_ref(), Some(&cjk_font));
+
+        let css = discovered.build_webview_font_css();
+        assert!(css.contains("'Kanki User Sans'"));
+        assert!(css.contains("'Kanki User Mono'"));
+        assert!(css.contains("'Kanki User CJK'"));
+        assert!(css.contains("My%20CJK%20Ming.ttf"));
+
+        // Explicit config.ini path takes precedence over user_fonts/ auto-discovery
+        cfg.font_sans_path = "ExplicitSans.ttf".to_string();
+        let overridden = resolve_font_overrides(&dir, &cfg);
+        assert_eq!(overridden.sans_regular.as_ref(), Some(&explicit_sans));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_ibm_plex_ttf_family_name_parses_cleanly() {
+        let plex = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("views/fonts/ibm-plex/IBMPlexSans-Regular.ttf");
+        assert_eq!(
+            read_ttf_family_name(&plex).as_deref(),
+            Some("IBM Plex Sans")
+        );
     }
 }

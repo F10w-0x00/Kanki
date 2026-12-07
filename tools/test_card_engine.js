@@ -22,7 +22,7 @@ function createMockEnv(userAgent) {
     var ids = [
         'slot-a-front', 'slot-a-back', 'slot-b-front', 'slot-b-back',
         'card-a-front', 'card-a-back', 'card-b-front', 'card-b-back',
-        'slot-finished', 'card-note-style', 'card-font-override', 'finished-title', 'finished-sub'
+        'slot-finished', 'card-note-style', 'card-font-override', 'card-user-font-override', 'finished-title', 'finished-sub'
     ];
     for (var i = 0; i < ids.length; i++) {
         elements[ids[i]] = {
@@ -164,7 +164,9 @@ env.engine.setConfig({ font_size_px: 99 });
 assert.strictEqual(env.engine.getState().fontSizePx, 54);
 env.engine.setConfig({ font_size_px: 42 });
 assert.strictEqual(env.engine.getState().fontSizePx, 42);
-console.log('[PASS] Test 3: Font size defaults to 42px and clamps strictly within [28, 54].');
+env.engine.setConfig({ user_font_css: "@font-face { font-family: 'Kanki User Sans'; src: url('file:///mnt/us/extensions/kanki/user_fonts/Custom.ttf'); }" });
+assert.ok(env.elements['card-user-font-override'].textContent.indexOf('Kanki User Sans') !== -1);
+console.log('[PASS] Test 3: Font size defaults to 42px, clamps within [28, 54], and applies user_font_css.');
 
 // Test 4: Atomic single-frame reveal + Card-ID verified 4-slot pipeline
 env.engine.renderImmediate({

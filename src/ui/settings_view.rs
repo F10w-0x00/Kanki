@@ -308,7 +308,7 @@ impl SettingsView {
             cr,
             RECT_FONT_VAL,
             &font_txt,
-            FONT_FAMILY_MONO,
+            ui_font_family_mono(),
             27.0,
             true,
             0.0,

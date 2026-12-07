@@ -10,11 +10,11 @@
 
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
-| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 3 | In Progress |
+| **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 4 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 0 | Pending |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **3** | **3 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **4** | **4 / 39** |
 
 ---
 
@@ -78,7 +78,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/`, `views/`, `tools/`, `build.rs`, `.cargo/config.toml`, `Dockerfile.armel`, `.github/`
   - **Acceptance Criteria**: `find` audit confirms 0 excluded legacy files, 0 Anthropic font binaries, and 0 real user `note_id`s exist anywhere in `Kanki/`; `ranki/` working tree remains 100% unmodified.
 
-- [ ] **S0-4: Bundle static IBM Plex Sans & Mono (SIL OFL 1.1) & add private local font override**
+- [x] **S0-4: Bundle static IBM Plex Sans & Mono (SIL OFL 1.1) & add private local font override**
   - **Scope**: Add static `IBMPlexSans-{Regular,Italic,Bold}.ttf` and `IBMPlexMono-{Regular,Bold}.ttf` under `views/fonts/ibm-plex/` (zero `fvar` variable tables, zero `.ttf`/`.woff` format duplication). Wire `@font-face` for Regular, Italic, Bold, and Mono in `views/card.css` and Fontconfig registration in `src/ui/theme.rs` (eliminating faux-bold blur). Add gitignored private local font override support (`<install_dir>/user_fonts/` auto-discovery for Regular/Italic/Bold/Mono/CJK plus 3 optional `config.ini` keys: `font_sans_path`, `font_mono_path`, `font_cjk_path`) with automatic stock Kindle CJK fallback (`/var/local/font/mnt/zh-Hans_font`, `/usr/java/lib/fonts`, `Songti SC`/`STSong`/`Droid Sans Fallback`) and remove the duplicate `SonyReader Ming` `@font-face` in `views/card.js:921-925`.
   - **Targets**: `views/fonts/ibm-plex/`, `views/card.css`, `views/card.js`, `src/config.rs`, `src/ui/theme.rs`
   - **Acceptance Criteria**: Python `fontTools`/table check verifies 0 `fvar` tables and SIL OFL 1.1 license tags on all bundled fonts; unit tests verify default IBM Plex stack, optional `config.ini` font overrides, and fallback when `user_fonts/` is absent.

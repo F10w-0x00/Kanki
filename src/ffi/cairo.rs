@@ -94,6 +94,6 @@ extern "C" {
     );
     pub fn g_object_unref(object: *mut c_void);
 
-    // Fontconfig app-local font registration (Anthropic Sans + SonyReader Ming)
+    // Fontconfig app-local font registration (IBM Plex + private user_fonts + stock Kindle CJK)
     pub fn FcConfigAppFontAddFile(config: *mut c_void, file: *const c_char) -> c_int;
 }

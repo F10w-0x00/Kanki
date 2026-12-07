@@ -220,14 +220,14 @@ impl DeckView {
 
                 let name_w = (COL_X + COL_W - 246.0 - text_x).max(160.0);
                 let name_px = if deck.has_children { 31.0 } else { 29.0 };
-                // Use true static Anthropic Mono Web so ASCII prefixes (L1/L2/M0/M1...) align strictly!
-                // Avoid FreeType synthetic fake-bold on CJK parent deck names (SonyReader Ming is Regular-only).
+                // Use static monospace stack (IBM Plex Mono or private override) so ASCII prefixes align strictly!
+                // Avoid FreeType synthetic fake-bold on CJK parent deck names.
                 let name_bold = deck.has_children && deck.name.is_ascii();
                 draw_text_left_for(
                     cr,
                     Rect::new(text_x, ry, name_w, ROW_H),
                     &deck.name,
-                    FONT_FAMILY_MONO,
+                    ui_font_family_mono(),
                     name_px,
                     name_bold,
                     fg,
@@ -243,7 +243,7 @@ impl DeckView {
                         cr,
                         Rect::new(cx, ry, 68.0, ROW_H),
                         &s,
-                        FONT_FAMILY_MONO,
+                        ui_font_family_mono(),
                         27.0,
                         val > 0,
                         if val > 0 { fg } else { zero_fg },
@@ -347,7 +347,7 @@ impl DeckView {
             cr,
             Rect::new(416.0, 12.0, 240.0, 52.0),
             &info,
-            FONT_FAMILY_MONO,
+            ui_font_family_mono(),
             24.0,
             btn_bold,
             0.15,
@@ -373,7 +373,7 @@ impl DeckView {
             cr,
             Rect::new(COL_X, 72.0, COL_W, 34.0),
             studied,
-            FONT_FAMILY_MONO,
+            ui_font_family_mono(),
             20.0,
             false,
             0.35,

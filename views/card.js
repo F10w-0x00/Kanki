@@ -40,6 +40,8 @@
     var slotFinished = null;
     var noteStyleEl = null;
     var fontOverrideEl = null;
+    var userFontOverrideEl = null;
+    var lastUserFontCss = null;
 
     function nowMs() {
         return new Date().getTime();
@@ -273,6 +275,15 @@
             if (titleEl) {
                 titleEl.textContent = (uiLang === 'zh') ? '\u4eca\u65e5\u590d\u4e60\u5df2\u5b8c\u6210' : 'Congratulations!';
             }
+        }
+    }
+
+    function applyUserFontCss(css) {
+        var next = css || '';
+        if (next === lastUserFontCss) return;
+        lastUserFontCss = next;
+        if (userFontOverrideEl) {
+            userFontOverrideEl.textContent = next;
         }
     }
 
@@ -729,6 +740,9 @@
             if (typeof cfg.lang === 'string') {
                 applyUiLang(cfg.lang);
             }
+            if (typeof cfg.user_font_css === 'string') {
+                applyUserFontCss(cfg.user_font_css);
+            }
             // Refit active viewport & report updated pagination after font change
             var vp = getActiveViewport();
             if (vp && vp.className === 'slot-viewport') {
@@ -913,17 +927,9 @@
         slotFinished = document.getElementById('slot-finished');
         noteStyleEl = document.getElementById('card-note-style');
         fontOverrideEl = document.getElementById('card-font-override');
+        userFontOverrideEl = document.getElementById('card-user-font-override');
 
         applyFontSize(fontSizePx);
-
-        // Only mount Kindle file:// system font path when running from file:// (avoids browser HTTP security error)
-        if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:') {
-            var kFontStyle = document.createElement('style');
-            kFontStyle.textContent =
-                "@font-face { font-family: 'SonyReader Ming'; src: local('SonyReader Ming'), url('file:///mnt/us/fonts/SonyReader%20Ming.ttf') format('truetype'); font-weight: normal; font-style: normal; }";
-            var head = document.getElementsByTagName('head')[0];
-            if (head) head.appendChild(kFontStyle);
-        }
 
         notifyHost('CARD_READY', {
             engine: 'mathjax',
