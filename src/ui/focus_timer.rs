@@ -1,6 +1,7 @@
-//! Isolated 54x54px Cairo 1 Hz iPhone Duo-style 20s Circular Focus Countdown Widget
-//! - Runs ONLY while viewing a card Front (built-in 20s, zero settings clutter)
-//! - Redraws strictly its own 54x54px dirty rect (never triggers WebView reflow)
+//! Isolated 54x54px Cairo 1 Hz iPhone Duo-style Circular Focus Countdown Widget
+//! - Runs ONLY while viewing a card Front after RENDER_DONE (configurable duration, 0 = disabled)
+//! - Redraws strictly its own 54x54px dirty rect with CAIRO_ANTIALIAS_NONE (crisp 1-bit Carta)
+//! - Pauses/resumes across Menu & Settings preserving exact remaining seconds
 //! - Monotonic black->white clockwise sweep; at 0s renders clean EMPTY hollow ring (no dot)
 use std::f64::consts::PI;
 use std::ffi::CString;
@@ -48,12 +49,31 @@ impl FocusTimerWidget {
 
     pub unsafe fn start_front(
         &mut self,
+        duration_secs: u32,
         tick_cb: unsafe extern "C" fn(gpointer) -> gboolean,
     ) {
         self.stop_source();
-        self.state = FocusTimerState::start_card_front();
-        self.timeout_id = Some(g_timeout_add(1000, tick_cb, ptr::null_mut()));
+        self.state = FocusTimerState::start_with_duration(duration_secs);
+        if self.state.is_active() {
+            self.timeout_id = Some(g_timeout_add(1000, tick_cb, ptr::null_mut()));
+        }
         self.queue_isolated_redraw();
+    }
+
+    pub unsafe fn pause(&mut self) {
+        self.stop_source();
+        self.state.pause();
+    }
+
+    pub unsafe fn resume(
+        &mut self,
+        tick_cb: unsafe extern "C" fn(gpointer) -> gboolean,
+    ) {
+        if self.state.resume() {
+            self.stop_source();
+            self.timeout_id = Some(g_timeout_add(1000, tick_cb, ptr::null_mut()));
+            self.queue_isolated_redraw();
+        }
     }
 
     pub unsafe fn hide(&mut self) {
@@ -84,6 +104,9 @@ impl FocusTimerWidget {
             Some(f) => f,
             None => return, // Hidden: blank white
         };
+
+        // Crisp 1-bit monochrome edges on 300 PPI Carta E-Ink (zero antialiased gray fringes)
+        cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
 
         let cx = (TIMER_SIZE as f64) / 2.0;
         let cy = (TIMER_SIZE as f64) / 2.0;

@@ -10,25 +10,73 @@ use crate::anki::DeckItem;
 use crate::config::BUILTIN_FOCUS_TIMER_SECS;
 
 /// ============================================================================
-/// 1. Built-in 20s Circular Focus Timer State Machine
+/// 1. Configurable Circular Focus Timer State Machine (default 20s, 0 = disabled)
 /// ============================================================================
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusTimerState {
     Hidden,
     Running { remaining: u32, total: u32 },
+    Paused { remaining: u32, total: u32 },
     Expired,
 }
 
 impl FocusTimerState {
     pub fn start_card_front() -> Self {
-        Self::Running {
-            remaining: BUILTIN_FOCUS_TIMER_SECS,
-            total: BUILTIN_FOCUS_TIMER_SECS,
+        Self::start_with_duration(BUILTIN_FOCUS_TIMER_SECS)
+    }
+
+    /// Start a card-front countdown with `total_secs` duration.
+    /// `0` disables the timer (`Hidden`, zero 1 Hz wakeups).
+    pub fn start_with_duration(total_secs: u32) -> Self {
+        if total_secs == 0 {
+            Self::Hidden
+        } else {
+            Self::Running {
+                remaining: total_secs,
+                total: total_secs,
+            }
         }
     }
 
     pub fn hide() -> Self {
         Self::Hidden
+    }
+
+    pub fn is_active(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+
+    pub fn is_paused(&self) -> bool {
+        matches!(self, Self::Paused { .. })
+    }
+
+    /// Pause an active timer while preserving exact remaining seconds.
+    /// Returns `true` if the state transitioned from `Running` to `Paused`.
+    pub fn pause(&mut self) -> bool {
+        match *self {
+            Self::Running { remaining, total } => {
+                *self = Self::Paused { remaining, total };
+                true
+            }
+            Self::Hidden | Self::Paused { .. } | Self::Expired => false,
+        }
+    }
+
+    /// Resume a paused timer preserving exact remaining seconds.
+    /// Returns `true` if a 1 Hz timer source should be scheduled.
+    pub fn resume(&mut self) -> bool {
+        match *self {
+            Self::Paused { remaining, total } => {
+                if remaining == 0 {
+                    *self = Self::Expired;
+                    false
+                } else {
+                    *self = Self::Running { remaining, total };
+                    true
+                }
+            }
+            Self::Hidden | Self::Running { .. } | Self::Expired => false,
+        }
     }
 
     /// Advance by 1 second. Returns `true` if timer should keep ticking (`g_timeout` continues).
@@ -46,7 +94,7 @@ impl FocusTimerState {
                     true
                 }
             }
-            Self::Hidden | Self::Expired => false,
+            Self::Hidden | Self::Paused { .. } | Self::Expired => false,
         }
     }
 
@@ -56,7 +104,7 @@ impl FocusTimerState {
         match *self {
             Self::Hidden => None,
             Self::Expired => Some(0.0),
-            Self::Running { remaining, total } => {
+            Self::Running { remaining, total } | Self::Paused { remaining, total } => {
                 if total == 0 {
                     Some(0.0)
                 } else {
@@ -494,6 +542,48 @@ mod tests {
         assert_eq!(t.remaining_fraction(), Some(0.0));
         t = FocusTimerState::hide();
         assert_eq!(t.remaining_fraction(), None);
+    }
+
+    #[test]
+    fn focus_timer_disabled_at_zero_stays_hidden_with_zero_wakeups() {
+        let mut t = FocusTimerState::start_with_duration(0);
+        assert_eq!(t, FocusTimerState::Hidden);
+        assert!(!t.is_active());
+        assert!(!t.is_paused());
+        assert_eq!(t.remaining_fraction(), None);
+        assert!(!t.tick());
+        assert!(!t.pause());
+        assert!(!t.resume());
+    }
+
+    #[test]
+    fn focus_timer_pause_and_resume_preserves_exact_remaining_seconds() {
+        let mut t = FocusTimerState::start_with_duration(20);
+        for _ in 0..7 {
+            assert!(t.tick());
+        }
+        assert_eq!(t, FocusTimerState::Running { remaining: 13, total: 20 });
+
+        assert!(t.pause(), "pause should transition Running -> Paused");
+        assert!(t.is_paused());
+        assert!(!t.is_active());
+        assert_eq!(t, FocusTimerState::Paused { remaining: 13, total: 20 });
+        assert_eq!(t.remaining_fraction(), Some(13.0 / 20.0));
+
+        // Ticking while paused must not decrement remaining seconds
+        assert!(!t.tick());
+        assert_eq!(t, FocusTimerState::Paused { remaining: 13, total: 20 });
+
+        assert!(t.resume(), "resume should restore Running with exact remaining seconds");
+        assert_eq!(t, FocusTimerState::Running { remaining: 13, total: 20 });
+        for _ in 0..12 {
+            assert!(t.tick());
+        }
+        assert_eq!(t, FocusTimerState::Running { remaining: 1, total: 20 });
+        assert!(!t.tick(), "final tick transitions cleanly to Expired");
+        assert_eq!(t, FocusTimerState::Expired);
+        assert!(!t.pause());
+        assert!(!t.resume());
     }
 
     #[test]

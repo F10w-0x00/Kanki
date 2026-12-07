@@ -24,6 +24,7 @@ DEFAULT_CONFIG_INI = (
     "font_mono_path=\n"
     "font_cjk_path=\n"
     "refresh_interval_cards=20\n"
+    "focus_timer_secs=20\n"
 )
 
 

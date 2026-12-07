@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 7 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 8 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **25** | **25 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **26** | **26 / 39** |
 
 ---
 
@@ -176,7 +176,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/{deck_view,review_view,settings_view,mod,theme}.rs`, `views/card.css`
   - **Acceptance Criteria**: `rg "GDK_POINTER_MOTION_MASK" src/ui/deck_view.rs` returns 0 matches; no solid-black full-row/button fill occurs on press; `expose-event` handlers respect `(*event).area` and `(*event).count`.
 
-- [ ] **P1-4: Harden Focus Timer (`CAIRO_ANTIALIAS_NONE`, modal/settings pause, post-render start & configurable duration)**
+- [x] **P1-4: Harden Focus Timer (`CAIRO_ANTIALIAS_NONE`, modal/settings pause, post-render start & configurable duration)**
   - **Scope**: Call `cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE)` in `FocusTimerWidget::draw()` (`src/ui/focus_timer.rs:80`). Pause timer (preserving remaining seconds) whenever `···` menu dialog or Settings opens, and resume on return instead of resetting to 20s. Start the countdown on `RENDER_DONE` (after cold MathJax finishes) rather than before JS render. Add configurable `focus_timer_secs` in `config.ini` + Settings toggle (default `20`, `0` = disabled, subsuming enable/disable).
   - **Targets**: `src/ui/focus_timer.rs`, `src/logic/mod.rs`, `src/ui/{mod,settings_view}.rs`, `src/config.rs`
   - **Acceptance Criteria**: Pure-Rust `FocusTimerState` tests verify pause/resume preserves exact remaining seconds and `focus_timer_secs=0` keeps timer `Hidden` (0 Hz wakeups); `CAIRO_ANTIALIAS_NONE` is applied before drawing arc/ring.

@@ -15,9 +15,9 @@ use crate::ui::theme::*;
 const BTN_SETTINGS_BACK: Rect = Rect::new(20.0, 16.0, 134.0, 52.0);
 
 const CTRL_W: i32 = 984;
-const CTRL_H: i32 = 300;
+const CTRL_H: i32 = 390;
 
-// PangoCairo control hitboxes inside controls_area (984 x 300)
+// PangoCairo control hitboxes inside controls_area (984 x 390)
 const BTN_LOGIN: Rect = Rect::new(0.0, 8.0, 316.0, 68.0);
 const BTN_SAVE_SRV: Rect = Rect::new(334.0, 8.0, 316.0, 68.0);
 const BTN_LOGOUT: Rect = Rect::new(668.0, 8.0, 316.0, 68.0);
@@ -29,6 +29,10 @@ const BTN_FONT_UP: Rect = Rect::new(868.0, 122.0, 116.0, 66.0);
 const BTN_LANG_EN: Rect = Rect::new(608.0, 212.0, 180.0, 66.0);
 const BTN_LANG_ZH: Rect = Rect::new(804.0, 212.0, 180.0, 66.0);
 
+const BTN_TIMER_DOWN: Rect = Rect::new(608.0, 302.0, 116.0, 66.0);
+const RECT_TIMER_VAL: Rect = Rect::new(730.0, 302.0, 132.0, 66.0);
+const BTN_TIMER_UP: Rect = Rect::new(868.0, 302.0, 116.0, 66.0);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsAction {
     None,
@@ -38,6 +42,8 @@ pub enum SettingsAction {
     FontDown,
     FontUp,
     SetLang(UiLang),
+    TimerDown,
+    TimerUp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +56,8 @@ enum CtrlPress {
     FontUp,
     LangEn,
     LangZh,
+    TimerDown,
+    TimerUp,
 }
 
 pub struct SettingsView {
@@ -65,6 +73,7 @@ pub struct SettingsView {
     pub controls_area: *mut GtkWidget,
 
     pub font_size_px: u32,
+    pub focus_timer_secs: u32,
     pub lang: UiLang,
     back_pressed: bool,
     ctrl_pressed: CtrlPress,
@@ -160,6 +169,7 @@ impl SettingsView {
             entry_server,
             controls_area,
             font_size_px: 42,
+            focus_timer_secs: 20,
             lang,
             back_pressed: false,
             ctrl_pressed: CtrlPress::None,
@@ -169,6 +179,7 @@ impl SettingsView {
     pub unsafe fn sync_from_config(&mut self, cfg: &AppConfig, custom_status: Option<&str>) {
         self.lang = cfg.language;
         self.font_size_px = cfg.font_size_px;
+        self.focus_timer_secs = cfg.focus_timer_secs;
         set_label_text(self.lbl_user, cfg.language.lbl_email());
         set_label_text(self.lbl_pass, cfg.language.lbl_password());
         set_label_text(self.lbl_srv, cfg.language.lbl_server());
@@ -189,6 +200,7 @@ impl SettingsView {
 
     pub unsafe fn sync_reading_controls(&mut self, cfg: &AppConfig) {
         self.font_size_px = cfg.font_size_px;
+        self.focus_timer_secs = cfg.focus_timer_secs;
         self.lang = cfg.language;
         gtk_widget_queue_draw(self.controls_area);
     }
@@ -257,6 +269,8 @@ impl SettingsView {
             CtrlPress::FontUp => Some(BTN_FONT_UP),
             CtrlPress::LangEn => Some(BTN_LANG_EN),
             CtrlPress::LangZh => Some(BTN_LANG_ZH),
+            CtrlPress::TimerDown => Some(BTN_TIMER_DOWN),
+            CtrlPress::TimerUp => Some(BTN_TIMER_UP),
         }
     }
 
@@ -369,6 +383,47 @@ impl SettingsView {
             self.lang == UiLang::Zh,
             self.ctrl_pressed == CtrlPress::LangZh,
         );
+
+        // Row 4: Focus Timer Duration (0 = Off, default 20s)
+        draw_text_left(
+            cr,
+            Rect::new(0.0, 302.0, 580.0, 66.0),
+            self.lang.lbl_focus_timer(),
+            27.0,
+            false,
+            0.0,
+            true,
+        );
+        draw_pill_button(
+            cr,
+            BTN_TIMER_DOWN,
+            "-5s",
+            26.0,
+            true,
+            if self.focus_timer_secs > 0 { 0.0 } else { 0.60 },
+            if self.focus_timer_secs > 0 { 0.0 } else { 0.48 },
+            self.focus_timer_secs > 0 && self.ctrl_pressed == CtrlPress::TimerDown,
+        );
+        let timer_txt = self.lang.focus_timer_value(self.focus_timer_secs);
+        draw_text_centered_for(
+            cr,
+            RECT_TIMER_VAL,
+            &timer_txt,
+            ui_font_family_mono(),
+            26.0,
+            !self.lang.is_cjk(),
+            0.0,
+        );
+        draw_pill_button(
+            cr,
+            BTN_TIMER_UP,
+            "+5s",
+            26.0,
+            true,
+            0.0,
+            0.0,
+            self.ctrl_pressed == CtrlPress::TimerUp,
+        );
     }
 
     pub unsafe fn on_ctrl_press(&mut self, x: f64, y: f64) {
@@ -387,6 +442,10 @@ impl SettingsView {
             CtrlPress::LangEn
         } else if BTN_LANG_ZH.contains(x, y) {
             CtrlPress::LangZh
+        } else if self.focus_timer_secs > 0 && BTN_TIMER_DOWN.contains(x, y) {
+            CtrlPress::TimerDown
+        } else if BTN_TIMER_UP.contains(x, y) {
+            CtrlPress::TimerUp
         } else {
             CtrlPress::None
         };
@@ -415,6 +474,8 @@ impl SettingsView {
             CtrlPress::FontUp if BTN_FONT_UP.contains(x, y) => SettingsAction::FontUp,
             CtrlPress::LangEn if BTN_LANG_EN.contains(x, y) => SettingsAction::SetLang(UiLang::En),
             CtrlPress::LangZh if BTN_LANG_ZH.contains(x, y) => SettingsAction::SetLang(UiLang::Zh),
+            CtrlPress::TimerDown if BTN_TIMER_DOWN.contains(x, y) => SettingsAction::TimerDown,
+            CtrlPress::TimerUp if BTN_TIMER_UP.contains(x, y) => SettingsAction::TimerUp,
             _ => SettingsAction::None,
         }
     }

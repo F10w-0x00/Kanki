@@ -25,8 +25,8 @@ use crate::anki::sync::{
 };
 use crate::anki::{AdvanceResult, AnkiService, LeechNotice};
 use crate::config::{
-    path_to_file_uri, resolve_views_dir, validate_system_clock, AppConfig, MAX_FONT_SIZE_PX,
-    MIN_FONT_SIZE_PX,
+    path_to_file_uri, resolve_views_dir, validate_system_clock, AppConfig, MAX_FOCUS_TIMER_SECS,
+    MAX_FONT_SIZE_PX, MIN_FONT_SIZE_PX,
 };
 use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
@@ -34,7 +34,8 @@ use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
 use crate::logic::{
     is_primary_button_press, is_primary_button_release, js_safe_json, AutoRefreshCounter,
-    CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker, ModalGuard, TapDebouncer,
+    CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker, FocusTimerState, ModalGuard,
+    TapDebouncer,
 };
 use crate::ui::deck_view::{DeckAction, DeckView, DECK_BANNER_RECT};
 use crate::ui::review_view::{
@@ -95,6 +96,7 @@ struct AppController {
     user_font_css: String,
     needs_clean_refresh: bool,
     pending_review_page_switch: bool,
+    pending_focus_timer_start: bool,
     auto_refresh: AutoRefreshCounter,
     pending_refresh_timer: Option<guint>,
     settings_return_page: i32,
@@ -274,6 +276,7 @@ pub fn run_application() {
                 user_font_css,
                 needs_clean_refresh: false,
                 pending_review_page_switch: false,
+                pending_focus_timer_start: false,
                 auto_refresh: AutoRefreshCounter::default(),
                 pending_refresh_timer: None,
                 settings_return_page: PAGE_DECKS,
@@ -468,9 +471,10 @@ fn apply_advance_result(res: AdvanceResult) {
                 app.review_view.active_card_id = Some(shown_card_id);
                 app.review_view.prefetched_card_id = prefetch_next.as_ref().map(|c| c.card_id);
                 app.review_view.has_buried_in_deck = false;
+                app.pending_focus_timer_start = true;
 
                 unsafe {
-                    app.review_view.timer.start_front(on_focus_timer_tick);
+                    app.review_view.timer.hide();
                     app.review_view.queue_redraw_bars();
                 }
 
@@ -508,9 +512,10 @@ fn apply_advance_result(res: AdvanceResult) {
                 app.review_view.active_card_id = Some(current.card_id);
                 app.review_view.prefetched_card_id = next.as_ref().map(|c| c.card_id);
                 app.review_view.has_buried_in_deck = false;
+                app.pending_focus_timer_start = true;
 
                 unsafe {
-                    app.review_view.timer.start_front(on_focus_timer_tick);
+                    app.review_view.timer.hide();
                     app.review_view.queue_redraw_bars();
                 }
 
@@ -548,6 +553,7 @@ fn apply_advance_result(res: AdvanceResult) {
                 app.review_view.prefetched_card_id = None;
                 app.review_view.has_buried_in_deck = has_buried;
                 app.pending_review_page_switch = false;
+                app.pending_focus_timer_start = false;
 
                 unsafe {
                     app.review_view.timer.hide();
@@ -752,6 +758,7 @@ fn handle_review_action(action: ReviewAction) {
                 app.debouncer.record_transition();
                 app.needs_clean_refresh = false;
                 app.pending_review_page_switch = false;
+                app.pending_focus_timer_start = false;
                 clear_review_notice_in(app);
                 app.review_view.active_card_id = None;
                 app.review_view.prefetched_card_id = None;
@@ -790,6 +797,7 @@ fn handle_review_action(action: ReviewAction) {
                     return None;
                 }
                 app.debouncer.record_transition();
+                app.pending_focus_timer_start = false;
                 clear_review_notice_in(app);
                 app.review_view.stage = ReviewStage::Flipped;
                 unsafe {
@@ -868,6 +876,7 @@ fn handle_review_action(action: ReviewAction) {
         ReviewAction::OpenMenu => {
             let ctx = with_app(|app| {
                 app.anki.pause_card_timer();
+                unsafe { app.review_view.timer.pause() };
                 (
                     app.window,
                     app.config.language,
@@ -911,7 +920,10 @@ fn handle_review_action(action: ReviewAction) {
                         }
                         Some(Err(e)) => {
                             eprintln!("[ANKI] bury_current error: {}", e);
-                            with_app(|app| app.anki.resume_card_timer());
+                            with_app(|app| {
+                                app.anki.resume_card_timer();
+                                unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
+                            });
                             schedule_clean_refresh(450);
                         }
                         None => {}
@@ -929,7 +941,10 @@ fn handle_review_action(action: ReviewAction) {
                         }
                         Some(Err(e)) => {
                             eprintln!("[ANKI] suspend_current error: {}", e);
-                            with_app(|app| app.anki.resume_card_timer());
+                            with_app(|app| {
+                                app.anki.resume_card_timer();
+                                unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
+                            });
                             schedule_clean_refresh(450);
                         }
                         None => {}
@@ -947,21 +962,30 @@ fn handle_review_action(action: ReviewAction) {
                         }
                         Some(Err(e)) => {
                             eprintln!("[ANKI] unbury_current_deck error: {}", e);
-                            with_app(|app| app.anki.resume_card_timer());
+                            with_app(|app| {
+                                app.anki.resume_card_timer();
+                                unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
+                            });
                             schedule_clean_refresh(450);
                         }
                         None => {}
                     },
                     RESP_REFRESH => {
-                        with_app(|app| app.anki.resume_card_timer());
+                        with_app(|app| {
+                            app.anki.resume_card_timer();
+                            unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
+                        });
                         schedule_clean_refresh(450);
                     }
                     RESP_SETTINGS => {
-                        with_app(|app| unsafe { app.review_view.timer.hide() });
+                        // Keep focus timer paused (preserving remaining seconds) while Settings is open
                         open_settings_page(PAGE_REVIEW, None);
                     }
                     _ => {
-                        with_app(|app| app.anki.resume_card_timer());
+                        with_app(|app| {
+                            app.anki.resume_card_timer();
+                            unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
+                        });
                     }
                 }
             }
@@ -1919,6 +1943,14 @@ unsafe extern "C" fn on_card_title_notify(
                     } else {
                         false
                     };
+                    if action == "RENDER_DONE" && app.pending_focus_timer_start {
+                        app.pending_focus_timer_start = false;
+                        if app.review_view.stage == ReviewStage::Unflipped {
+                            app.review_view
+                                .timer
+                                .start_front(app.config.focus_timer_secs, on_focus_timer_tick);
+                        }
+                    }
                     (switch_notebook, trigger_clean)
                 });
 
@@ -2026,8 +2058,16 @@ unsafe extern "C" fn on_settings_top_release(
                     }
                 } else {
                     app.anki.resume_card_timer();
-                    if app.review_view.stage == ReviewStage::Unflipped {
-                        app.review_view.timer.start_front(on_focus_timer_tick);
+                    if app.config.focus_timer_secs == 0 {
+                        app.review_view.timer.hide();
+                    } else if app.review_view.stage == ReviewStage::Unflipped {
+                        if app.review_view.timer.state.is_paused() {
+                            app.review_view.timer.resume(on_focus_timer_tick);
+                        } else if app.review_view.timer.state == FocusTimerState::Hidden {
+                            app.review_view
+                                .timer
+                                .start_front(app.config.focus_timer_secs, on_focus_timer_tick);
+                        }
                     }
                 }
             }
@@ -2256,6 +2296,35 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                     push_card_config_to_webview();
                 }
             }
+        }
+        SettingsAction::TimerDown => {
+            with_app(|app| {
+                let next = app.config.focus_timer_secs.saturating_sub(5);
+                app.config.set_focus_timer_secs(next);
+                if next == 0 {
+                    app.review_view.timer.hide();
+                }
+                if let Err(e) = app.config.save() {
+                    eprintln!("[CONFIG] ERROR save focus_timer_secs failed: {}", e);
+                    let err_msg = app.config.language.err_config_save();
+                    app.settings_view
+                        .set_status_for_config(&app.config, Some(err_msg));
+                }
+                app.settings_view.sync_reading_controls(&app.config);
+            });
+        }
+        SettingsAction::TimerUp => {
+            with_app(|app| {
+                let next = (app.config.focus_timer_secs + 5).min(MAX_FOCUS_TIMER_SECS);
+                app.config.set_focus_timer_secs(next);
+                if let Err(e) = app.config.save() {
+                    eprintln!("[CONFIG] ERROR save focus_timer_secs failed: {}", e);
+                    let err_msg = app.config.language.err_config_save();
+                    app.settings_view
+                        .set_status_for_config(&app.config, Some(err_msg));
+                }
+                app.settings_view.sync_reading_controls(&app.config);
+            });
         }
     }
 }

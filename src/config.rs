@@ -1,6 +1,6 @@
 //! Minimalist, power-loss-safe application configuration (config.ini) for Kanki.
-//! Built-in 20s circular focus timer plus configurable `refresh_interval_cards`
-//! (default 20 cards, 0 = manual only) keep settings focused and E-Ink crisp.
+//! Supports configurable `focus_timer_secs` (default 20s, 0 = disabled) and
+//! `refresh_interval_cards` (default 20 cards, 0 = manual only) to keep E-Ink crisp.
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,8 @@ pub const DEFAULT_FONT_SIZE_PX: u32 = 42;
 pub const MIN_FONT_SIZE_PX: u32 = 28;
 pub const MAX_FONT_SIZE_PX: u32 = 54;
 pub const BUILTIN_FOCUS_TIMER_SECS: u32 = 20;
+pub const DEFAULT_FOCUS_TIMER_SECS: u32 = BUILTIN_FOCUS_TIMER_SECS;
+pub const MAX_FOCUS_TIMER_SECS: u32 = 120;
 pub const DEFAULT_REFRESH_INTERVAL_CARDS: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,8 @@ pub struct AppConfig {
     pub font_cjk_path: String,
     /// Auto full GC16 anti-ghosting refresh cadence in reviewed cards (0 = manual only).
     pub refresh_interval_cards: u32,
+    /// Card-front circular focus countdown duration in seconds (0 = disabled, max 120).
+    pub focus_timer_secs: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -62,6 +66,7 @@ impl AppConfig {
             font_mono_path: String::new(),
             font_cjk_path: String::new(),
             refresh_interval_cards: DEFAULT_REFRESH_INTERVAL_CARDS,
+            focus_timer_secs: DEFAULT_FOCUS_TIMER_SECS,
         }
     }
 
@@ -83,12 +88,13 @@ impl AppConfig {
         if let Ok(content) = fs::read_to_string(&path) {
             config.parse_ini_str(&content);
             println!(
-                "[CONFIG] Loaded {:?} (hkey_len={}, font_size_px={}, lang={}, refresh_interval_cards={}, sync_endpoint_cache={:?})",
+                "[CONFIG] Loaded {:?} (hkey_len={}, font_size_px={}, lang={}, refresh_interval_cards={}, focus_timer_secs={}, sync_endpoint_cache={:?})",
                 path,
                 config.hkey.len(),
                 config.font_size_px,
                 config.language.as_code(),
                 config.refresh_interval_cards,
+                config.focus_timer_secs,
                 config.sync_endpoint_cache
             );
         } else {
@@ -145,6 +151,11 @@ impl AppConfig {
                             self.refresh_interval_cards = n;
                         }
                     }
+                    "focus_timer_secs" => {
+                        if let Ok(secs) = val.parse::<u32>() {
+                            self.focus_timer_secs = clamp_focus_timer_secs(secs);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -187,9 +198,13 @@ impl AppConfig {
         self.font_size_px = clamp_font_size(px);
     }
 
+    pub fn set_focus_timer_secs(&mut self, secs: u32) {
+        self.focus_timer_secs = clamp_focus_timer_secs(secs);
+    }
+
     pub fn serialize_ini(&self) -> String {
         format!(
-            "[General]\ncollection_dir={}\nhkey={}\nsync_server={}\nsync_endpoint_cache={}\nfont_size_px={}\nlanguage={}\nfont_sans_path={}\nfont_mono_path={}\nfont_cjk_path={}\nrefresh_interval_cards={}\n",
+            "[General]\ncollection_dir={}\nhkey={}\nsync_server={}\nsync_endpoint_cache={}\nfont_size_px={}\nlanguage={}\nfont_sans_path={}\nfont_mono_path={}\nfont_cjk_path={}\nrefresh_interval_cards={}\nfocus_timer_secs={}\n",
             sanitize_ini_value(&self.collection_dir),
             sanitize_ini_value(&self.hkey),
             sanitize_ini_value(&self.sync_server),
@@ -199,7 +214,8 @@ impl AppConfig {
             sanitize_ini_value(&self.font_sans_path),
             sanitize_ini_value(&self.font_mono_path),
             sanitize_ini_value(&self.font_cjk_path),
-            self.refresh_interval_cards
+            self.refresh_interval_cards,
+            clamp_focus_timer_secs(self.focus_timer_secs)
         )
     }
 
@@ -381,6 +397,10 @@ pub fn resolve_views_dir_with(
 
 pub fn clamp_font_size(px: u32) -> u32 {
     px.clamp(MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX)
+}
+
+pub fn clamp_focus_timer_secs(secs: u32) -> u32 {
+    secs.min(MAX_FOCUS_TIMER_SECS)
 }
 
 /// Convert a local filesystem path into a percent-encoded `file://` URI safe for WebKitGTK 1.0.
@@ -699,7 +719,33 @@ mod tests {
         assert_eq!(cfg.font_size_px, 42);
         assert_eq!(cfg.language, UiLang::En);
         assert_eq!(cfg.refresh_interval_cards, DEFAULT_REFRESH_INTERVAL_CARDS);
+        assert_eq!(cfg.focus_timer_secs, DEFAULT_FOCUS_TIMER_SECS);
         assert_eq!(BUILTIN_FOCUS_TIMER_SECS, 20);
+    }
+
+    #[test]
+    fn focus_timer_secs_parses_zero_disabled_clamps_and_roundtrips() {
+        let mut cfg = AppConfig::default_at(PathBuf::from("test_timer.ini"));
+        assert_eq!(cfg.focus_timer_secs, 20);
+
+        cfg.parse_ini_str("[General]\nfocus_timer_secs=0\n");
+        assert_eq!(cfg.focus_timer_secs, 0, "0 must disable focus timer");
+
+        cfg.parse_ini_str("[General]\nfocus_timer_secs=35\n");
+        assert_eq!(cfg.focus_timer_secs, 35);
+
+        cfg.parse_ini_str("[General]\nfocus_timer_secs=999\n");
+        assert_eq!(cfg.focus_timer_secs, MAX_FOCUS_TIMER_SECS);
+
+        cfg.parse_ini_str("[General]\nfocus_timer_secs=invalid\n");
+        assert_eq!(cfg.focus_timer_secs, MAX_FOCUS_TIMER_SECS);
+
+        cfg.set_focus_timer_secs(25);
+        let ini = cfg.serialize_ini();
+        assert!(ini.contains("focus_timer_secs=25\n"));
+        let mut reloaded = AppConfig::default_at(PathBuf::from("test_timer.ini"));
+        reloaded.parse_ini_str(&ini);
+        assert_eq!(reloaded.focus_timer_secs, 25);
     }
 
     #[test]
@@ -989,9 +1035,9 @@ mod tests {
         cfg.font_sans_path = "user_fonts/MySans.ttf\nlanguage=zh".to_string();
 
         let ini = cfg.serialize_ini();
-        // Every non-empty line must be either [General] or one of the 10 legitimate keys
+        // Every non-empty line must be either [General] or one of the 11 legitimate keys
         let lines: Vec<&str> = ini.lines().collect();
-        assert_eq!(lines.len(), 11, "injected newlines must not create extra INI lines");
+        assert_eq!(lines.len(), 12, "injected newlines must not create extra INI lines");
         assert!(!ini.contains('\r'), "CR characters must be stripped from INI");
         assert!(!ini.contains('\0'), "NUL characters must be stripped from INI");
         assert_eq!(lines[0], "[General]");

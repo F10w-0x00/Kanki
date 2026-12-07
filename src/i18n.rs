@@ -276,6 +276,27 @@ impl UiLang {
         }
     }
 
+    pub fn lbl_focus_timer(self) -> &'static str {
+        match self {
+            Self::En => "Focus Timer (Card Front):",
+            Self::Zh => "正面专注倒计时:",
+        }
+    }
+
+    pub fn focus_timer_value(self, secs: u32) -> String {
+        if secs == 0 {
+            match self {
+                Self::En => "Off".to_string(),
+                Self::Zh => "关闭".to_string(),
+            }
+        } else {
+            match self {
+                Self::En => format!("{} s", secs),
+                Self::Zh => format!("{} 秒", secs),
+            }
+        }
+    }
+
     pub fn msg_signing_in(self) -> &'static str {
         match self {
             Self::En => "Connecting to server and verifying account...",
