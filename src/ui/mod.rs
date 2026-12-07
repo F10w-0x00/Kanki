@@ -559,8 +559,10 @@ fn handle_review_action(action: ReviewAction) {
         }
         ReviewAction::Undo => {
             let res = with_app(|app| app.anki.undo());
-            if let Some(Ok(adv)) = res {
-                apply_advance_result(adv);
+            match res {
+                Some(Ok(adv)) => apply_advance_result(adv),
+                Some(Err(e)) => eprintln!("[ANKI] undo error: {}", e),
+                None => {}
             }
         }
         ReviewAction::OpenMenu => {
@@ -582,16 +584,16 @@ fn handle_review_action(action: ReviewAction) {
                     )
                 };
                 match choice {
-                    RESP_BURY => {
-                        if let Some(Ok(adv)) = with_app(|app| app.anki.bury_current()) {
-                            apply_advance_result(adv);
-                        }
-                    }
-                    RESP_SUSPEND => {
-                        if let Some(Ok(adv)) = with_app(|app| app.anki.suspend_current()) {
-                            apply_advance_result(adv);
-                        }
-                    }
+                    RESP_BURY => match with_app(|app| app.anki.bury_current()) {
+                        Some(Ok(adv)) => apply_advance_result(adv),
+                        Some(Err(e)) => eprintln!("[ANKI] bury_current error: {}", e),
+                        None => {}
+                    },
+                    RESP_SUSPEND => match with_app(|app| app.anki.suspend_current()) {
+                        Some(Ok(adv)) => apply_advance_result(adv),
+                        Some(Err(e)) => eprintln!("[ANKI] suspend_current error: {}", e),
+                        None => {}
+                    },
                     RESP_REFRESH => schedule_clean_refresh(450),
                     RESP_SETTINGS => {
                         with_app(|app| unsafe { app.review_view.timer.hide() });
@@ -1241,8 +1243,10 @@ unsafe extern "C" fn on_prefetch_miss_idle(_data: gpointer) -> gboolean {
         }
     })
     .flatten();
-    if let Some(Ok(adv)) = res {
-        apply_advance_result(adv);
+    match res {
+        Some(Ok(adv)) => apply_advance_result(adv),
+        Some(Err(e)) => eprintln!("[ANKI] prefetch_miss refresh_current_immediate error: {}", e),
+        None => {}
     }
     FALSE
 }
@@ -1370,8 +1374,13 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 gtk_window_set_focus(app.window, ptr::null_mut());
                 let (_, _, srv) = app.settings_view.read_credentials();
                 app.config.set_custom_sync_server(&srv);
-                let _ = app.config.save();
-                let msg = app.config.language.msg_server_saved();
+                let msg = match app.config.save() {
+                    Ok(()) => app.config.language.msg_server_saved(),
+                    Err(e) => {
+                        eprintln!("[CONFIG] ERROR save server failed: {}", e);
+                        app.config.language.err_config_save()
+                    }
+                };
                 app.settings_view.sync_from_config(&app.config, Some(msg));
             });
         }
@@ -1380,9 +1389,14 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             with_app(|app| {
                 gtk_window_set_focus(app.window, ptr::null_mut());
                 app.config.clear_sync_auth();
-                let _ = app.config.save();
+                let msg = match app.config.save() {
+                    Ok(()) => app.config.language.msg_signed_out(),
+                    Err(e) => {
+                        eprintln!("[CONFIG] ERROR save logout failed: {}", e);
+                        app.config.language.err_config_save()
+                    }
+                };
                 app.settings_view.clear_password_entry();
-                let msg = app.config.language.msg_signed_out();
                 app.settings_view.set_status_for_config(&app.config, Some(msg));
             });
         }
@@ -1390,7 +1404,12 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             with_app(|app| {
                 let next = app.config.font_size_px.saturating_sub(2).max(MIN_FONT_SIZE_PX);
                 app.config.set_font_size_px(next);
-                let _ = app.config.save();
+                if let Err(e) = app.config.save() {
+                    eprintln!("[CONFIG] ERROR save font_size_px failed: {}", e);
+                    let err_msg = app.config.language.err_config_save();
+                    app.settings_view
+                        .set_status_for_config(&app.config, Some(err_msg));
+                }
                 app.settings_view.sync_reading_controls(&app.config);
             });
             push_card_config_to_webview();
@@ -1399,7 +1418,12 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             with_app(|app| {
                 let next = (app.config.font_size_px + 2).min(MAX_FONT_SIZE_PX);
                 app.config.set_font_size_px(next);
-                let _ = app.config.save();
+                if let Err(e) = app.config.save() {
+                    eprintln!("[CONFIG] ERROR save font_size_px failed: {}", e);
+                    let err_msg = app.config.language.err_config_save();
+                    app.settings_view
+                        .set_status_for_config(&app.config, Some(err_msg));
+                }
                 app.settings_view.sync_reading_controls(&app.config);
             });
             push_card_config_to_webview();
@@ -1412,8 +1436,14 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                     return false;
                 }
                 app.config.language = new_lang;
-                let _ = app.config.save();
-                app.settings_view.sync_from_config(&app.config, None);
+                let save_status = match app.config.save() {
+                    Ok(()) => None,
+                    Err(e) => {
+                        eprintln!("[CONFIG] ERROR save language failed: {}", e);
+                        Some(app.config.language.err_config_save())
+                    }
+                };
+                app.settings_view.sync_from_config(&app.config, save_status);
                 app.deck_view.queue_redraw_all();
                 app.review_view.queue_redraw_bars();
                 println!("[CONFIG] Switched UI language -> {}", new_lang.as_code());
@@ -1448,17 +1478,30 @@ unsafe extern "C" fn on_login_poll(_data: gpointer) -> gboolean {
     match outcome {
         None | Some(None) => TRUE, // Keep polling
         Some(Some(LoginOutcome::Success { hkey, sync_server })) => {
-            with_app(|app| {
+            let saved_ok = with_app(|app| {
                 app.config.hkey = hkey;
                 app.config.set_custom_sync_server(&sync_server);
                 app.config.sync_endpoint_cache.clear();
-                let _ = app.config.save();
                 app.settings_view.clear_password_entry();
-                let msg = app.config.language.msg_login_success();
-                app.settings_view.sync_from_config(&app.config, Some(msg));
-                gtk_notebook_set_current_page(app.notebook, PAGE_DECKS);
-            });
-            start_collection_sync(SyncMode::Normal);
+                match app.config.save() {
+                    Ok(()) => {
+                        let msg = app.config.language.msg_login_success();
+                        app.settings_view.sync_from_config(&app.config, Some(msg));
+                        gtk_notebook_set_current_page(app.notebook, PAGE_DECKS);
+                        true
+                    }
+                    Err(e) => {
+                        eprintln!("[CONFIG] ERROR save login token failed: {}", e);
+                        let err_msg = app.config.language.err_config_save();
+                        app.settings_view.sync_from_config(&app.config, Some(err_msg));
+                        false
+                    }
+                }
+            })
+            .unwrap_or(false);
+            if saved_ok {
+                start_collection_sync(SyncMode::Normal);
+            }
             FALSE
         }
         Some(Some(LoginOutcome::Error(msg))) => {
@@ -1566,15 +1609,23 @@ unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
 
 fn persist_redirected_endpoint(new_endpoint: Option<String>) {
     if let Some(ep) = new_endpoint {
-        let trimmed = ep.trim().to_string();
+        let trimmed = crate::config::sanitize_ini_value(&ep);
         if !trimmed.is_empty() {
-            with_app(|app| {
+            let save_err_banner = with_app(|app| {
                 if app.config.sync_endpoint_cache != trimmed {
                     println!("[SYNC] Persisting redirected sync endpoint: {}", trimmed);
                     app.config.sync_endpoint_cache = trimmed;
-                    let _ = app.config.save();
+                    if let Err(e) = app.config.save() {
+                        eprintln!("[CONFIG] ERROR persisting redirected endpoint: {}", e);
+                        return Some(app.config.language.err_config_save());
+                    }
                 }
-            });
+                None
+            })
+            .flatten();
+            if let Some(msg) = save_err_banner {
+                show_deck_banner(msg, Some(5000));
+            }
         }
     }
 }

@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 2 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 3 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **7** | **7 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **8** | **8 / 39** |
 
 ---
 
@@ -112,7 +112,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/anki/sync.rs`
   - **Acceptance Criteria**: Unit test places a corrupt `collection.anki2` + non-empty stale `-wal`/`-shm` in a temp dir, runs the `FullDownload` replacement path, and verifies the stale `-wal`/`-shm` are removed and the replacement DB opens cleanly with `quick_check = ok`.
 
-- [ ] **P0-4: Make `AppConfig::save()` fsync-atomic, sanitize INI output & stop swallowing errors**
+- [x] **P0-4: Make `AppConfig::save()` fsync-atomic, sanitize INI output & stop swallowing errors**
   - **Scope**: Update `AppConfig::save()` (`src/config.rs:156-181`) to write `config.ini.tmp`, call `file.sync_all()`, atomically `fs::rename` over `config.ini`, and `sync_all()` the parent directory (remove the unsafe `O_TRUNC` direct `fs::write` fallback). Strip `\r`/`\n` in `serialize_ini()` for all fields (preventing server `Location:` header INI injection). Change `AppConfig::load()` missing-file fallback to `exe_dir/config.ini` instead of hardcoded `/mnt/us/extensions/...`. Propagate and display UI error banners/status for all `config.save()` sites (`src/ui/mod.rs:1375-1577`) and log/handle `Err` from `undo()`, `bury_current()`, `suspend_current()`, and `refresh_current_immediate()`.
   - **Targets**: `src/config.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit tests verify `\r`/`\n` sanitization, missing-file fallback path, read-only target returning `Err` without truncating existing `config.ini`, and `rg "let _ = .*config\.save"` returns 0 matches.

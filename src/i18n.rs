@@ -499,6 +499,13 @@ impl UiLang {
             Self::Zh => "本地上传失败",
         }
     }
+
+    pub fn err_config_save(self) -> &'static str {
+        match self {
+            Self::En => "Failed to save settings (check storage).",
+            Self::Zh => "保存设置失败（请检查存储空间）。",
+        }
+    }
 }
 
 #[cfg(test)]

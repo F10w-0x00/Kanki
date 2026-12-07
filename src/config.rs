@@ -2,6 +2,7 @@
 //! Built-in defaults (20s circular focus timer, 20-card auto GC16 refresh) are intentionally
 //! non-configurable in the UI to keep settings radically focused.
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::i18n::UiLang;
@@ -61,27 +62,15 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
-        let mut candidates = Vec::new();
-        let mut exe_default: Option<PathBuf> = None;
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let p = dir.join("config.ini");
-                exe_default = Some(p.clone());
-                candidates.push(p);
-            }
-        }
-        candidates.push(PathBuf::from("/mnt/us/extensions/kanki/config.ini"));
-        #[cfg(windows)]
-        candidates.push(PathBuf::from("D:/extensions/kanki/config.ini"));
-        candidates.push(PathBuf::from("config.ini"));
-
-        let path = candidates
-            .iter()
-            .find(|p| p.exists())
-            .cloned()
-            .or(exe_default)
-            .unwrap_or_else(|| PathBuf::from("/mnt/us/extensions/kanki/config.ini"));
-
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf));
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let path = resolve_config_path_with(
+            exe_dir.as_deref(),
+            Path::new("/mnt/us/extensions/kanki/config.ini"),
+            &cwd,
+        );
         Self::load_from_path(path)
     }
 
@@ -162,7 +151,7 @@ impl AppConfig {
     }
 
     pub fn set_custom_sync_server(&mut self, server: &str) {
-        let clean = server.trim().to_string();
+        let clean = sanitize_ini_value(server);
         if clean != self.sync_server {
             self.sync_endpoint_cache.clear();
             self.sync_server = clean;
@@ -181,15 +170,15 @@ impl AppConfig {
     pub fn serialize_ini(&self) -> String {
         format!(
             "[General]\ncollection_dir={}\nhkey={}\nsync_server={}\nsync_endpoint_cache={}\nfont_size_px={}\nlanguage={}\nfont_sans_path={}\nfont_mono_path={}\nfont_cjk_path={}\n",
-            self.collection_dir,
-            self.hkey,
-            self.sync_server,
-            self.sync_endpoint_cache,
+            sanitize_ini_value(&self.collection_dir),
+            sanitize_ini_value(&self.hkey),
+            sanitize_ini_value(&self.sync_server),
+            sanitize_ini_value(&self.sync_endpoint_cache),
             clamp_font_size(self.font_size_px),
             self.language.as_code(),
-            self.font_sans_path,
-            self.font_mono_path,
-            self.font_cjk_path
+            sanitize_ini_value(&self.font_sans_path),
+            sanitize_ini_value(&self.font_mono_path),
+            sanitize_ini_value(&self.font_cjk_path)
         )
     }
 
@@ -202,18 +191,47 @@ impl AppConfig {
             }
         }
 
-        let tmp_path = self.config_path.with_extension("ini.tmp");
-        fs::write(&tmp_path, &content)
-            .map_err(|e| format!("Failed to write temp config {:?}: {}", tmp_path, e))?;
+        let tmp_path = {
+            let mut os = self.config_path.as_os_str().to_os_string();
+            os.push(".tmp");
+            PathBuf::from(os)
+        };
+        {
+            let mut file = fs::File::create(&tmp_path)
+                .map_err(|e| format!("Failed to create temp config {:?}: {}", tmp_path, e))?;
+            if let Err(e) = file.write_all(content.as_bytes()).and_then(|()| file.sync_all()) {
+                drop(file);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!(
+                    "Failed to write/fsync temp config {:?}: {}",
+                    tmp_path, e
+                ));
+            }
+        }
 
         if let Err(rename_err) = fs::rename(&tmp_path, &self.config_path) {
             let _ = fs::remove_file(&tmp_path);
-            fs::write(&self.config_path, &content).map_err(|e| {
-                format!(
-                    "Failed to save config {:?} (rename: {}, direct: {})",
-                    self.config_path, rename_err, e
-                )
-            })?;
+            return Err(format!(
+                "Failed to atomically replace config {:?}: {}",
+                self.config_path, rename_err
+            ));
+        }
+
+        #[cfg(unix)]
+        if let Some(parent) = self.config_path.parent() {
+            let dir_path = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            if let Ok(dir) = fs::File::open(dir_path) {
+                if let Err(e) = dir.sync_all() {
+                    eprintln!(
+                        "[CONFIG] Warning: parent dir fsync failed for {:?}: {}",
+                        dir_path, e
+                    );
+                }
+            }
         }
 
         println!("[CONFIG] Saved {:?}", self.config_path);
@@ -248,6 +266,40 @@ impl AppConfig {
 
         (col, media, media_db)
     }
+}
+
+/// Strip CR/LF control characters from INI values so untrusted server headers
+/// (e.g. redirected sync `Location:` URLs) can never inject extra keys or sections.
+pub fn sanitize_ini_value(val: &str) -> String {
+    val.replace(['\r', '\n'], "").trim().to_string()
+}
+
+/// Resolve `config.ini` path with strict sibling precedence:
+/// 1. Existing `<exe_dir>/config.ini`
+/// 2. Existing device default (`/mnt/us/extensions/kanki/config.ini`)
+/// 3. (Windows dev only) Existing `D:/extensions/kanki/config.ini`
+/// 4. Existing `<cwd>/config.ini`
+/// 5. Missing-file default: `<exe_dir>/config.ini` (falling back to `<cwd>/config.ini`)
+pub fn resolve_config_path_with(
+    exe_dir: Option<&Path>,
+    device_default: &Path,
+    cwd: &Path,
+) -> PathBuf {
+    let exe_default = exe_dir.map(|d| d.join("config.ini"));
+    let mut candidates = Vec::new();
+    if let Some(ref p) = exe_default {
+        candidates.push(p.clone());
+    }
+    candidates.push(device_default.to_path_buf());
+    #[cfg(windows)]
+    candidates.push(PathBuf::from("D:/extensions/kanki/config.ini"));
+    candidates.push(cwd.join("config.ini"));
+
+    candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .or(exe_default)
+        .unwrap_or_else(|| cwd.join("config.ini"))
 }
 
 /// Resolve the `views/` asset directory in strict priority order:
@@ -863,5 +915,104 @@ mod tests {
             path_to_file_uri(p),
             "file:///mnt/us/extensions/kanki/my%20%231%20100%25%20deck/card.html"
         );
+    }
+
+    #[test]
+    fn serialize_ini_strips_cr_lf_injection() {
+        let mut cfg = AppConfig::default_at(PathBuf::from("test_sanitize.ini"));
+        cfg.collection_dir = "/mnt/us/anki_data\r\n[Evil]\n".to_string();
+        cfg.hkey = "tok123\nfont_size_px=99".to_string();
+        cfg.sync_server = "https://sync.example.com/\r\nhkey=hijacked".to_string();
+        cfg.sync_endpoint_cache = "https://sync11.ankiweb.net/\r\ncollection_dir=/tmp".to_string();
+        cfg.font_sans_path = "user_fonts/MySans.ttf\nlanguage=zh".to_string();
+
+        let ini = cfg.serialize_ini();
+        // Every non-empty line must be either [General] or one of the 9 legitimate keys
+        let lines: Vec<&str> = ini.lines().collect();
+        assert_eq!(lines.len(), 10, "injected newlines must not create extra INI lines");
+        assert!(!ini.contains("[Evil]"));
+
+        let mut parsed = AppConfig::default_at(PathBuf::from("test_sanitize.ini"));
+        parsed.parse_ini_str(&ini);
+        assert_eq!(parsed.language, UiLang::En);
+        assert_eq!(parsed.font_size_px, DEFAULT_FONT_SIZE_PX);
+        assert_eq!(
+            parsed.sync_endpoint_cache,
+            "https://sync11.ankiweb.net/collection_dir=/tmp"
+        );
+    }
+
+    #[test]
+    fn resolve_config_path_defaults_to_exe_dir_when_missing() {
+        let root = std::env::temp_dir().join(format!("kanki_cfg_res_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let exe_dir = root.join("kanki_install");
+        let missing_device = root.join("missing_device").join("config.ini");
+        let cwd = root.join("cwd");
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::create_dir_all(&cwd).unwrap();
+
+        // Missing everywhere -> must default to exe_dir/config.ini (NOT hardcoded /mnt/us/...)
+        assert_eq!(
+            resolve_config_path_with(Some(&exe_dir), &missing_device, &cwd),
+            exe_dir.join("config.ini")
+        );
+
+        // If exe_dir is absent, fall back to cwd/config.ini
+        assert_eq!(
+            resolve_config_path_with(None, &missing_device, &cwd),
+            cwd.join("config.ini")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_atomic_failure_does_not_truncate_existing_or_leak_tmp() {
+        let root = std::env::temp_dir().join(format!("kanki_cfg_atomic_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        // 1. Target path is an existing directory -> rename MUST fail cleanly & remove .tmp
+        let dir_target = root.join("config.ini");
+        fs::create_dir_all(&dir_target).unwrap();
+        let cfg = AppConfig::default_at(dir_target.clone());
+        assert!(cfg.save().is_err(), "save must return Err when rename fails");
+        let tmp_path = root.join("config.ini.tmp");
+        assert!(!tmp_path.exists(), "temp config file must be removed on failure");
+
+        // 2. On Unix, a read-only parent directory must return Err without truncating existing config.ini
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ro_dir = root.join("readonly_dir");
+            fs::create_dir_all(&ro_dir).unwrap();
+            let ro_cfg_path = ro_dir.join("config.ini");
+            let original = "[General]\nhkey=preserve_me\n";
+            fs::write(&ro_cfg_path, original).unwrap();
+            fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+            let probe_path = ro_dir.join(".perm_probe");
+            let dac_enforced = match fs::File::create(&probe_path) {
+                Ok(_) => {
+                    let _ = fs::remove_file(&probe_path);
+                    false
+                }
+                Err(_) => true,
+            };
+
+            let mut ro_cfg = AppConfig::default_at(ro_cfg_path.clone());
+            ro_cfg.hkey = "should_not_overwrite".to_string();
+            let res = ro_cfg.save();
+
+            // Restore permissions before asserting so cleanup always succeeds
+            let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755));
+            if dac_enforced {
+                assert!(res.is_err(), "save in read-only dir must return Err");
+                assert_eq!(fs::read_to_string(&ro_cfg_path).unwrap(), original);
+            }
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
