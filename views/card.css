@@ -131,6 +131,51 @@ html, body {
     font-family: 'Kanki User Mono', 'IBM Plex Mono', 'Kanki User CJK', monospace;
 }
 
+/* Responsive E-Ink Containment for Wide Tables, Code Blocks & Inline SVGs */
+.card.kindle table {
+    max-width: 100%;
+    width: auto;
+    margin: 12px auto;
+    border-collapse: collapse;
+    table-layout: fixed;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+.card.kindle th,
+.card.kindle td {
+    border: 1px solid #666666;
+    padding: 6px 10px;
+    max-width: 100%;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+.card.kindle pre {
+    max-width: 100%;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+    text-align: left;
+    background-color: #eeeeee;
+    border: 1px solid #777777;
+    padding: 12px 16px;
+    margin: 12px auto;
+    border-radius: 4px;
+    overflow-x: hidden;
+}
+
+.card.kindle code {
+    max-width: 100%;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+.card.kindle svg {
+    max-width: 100% !important;
+    height: auto !important;
+}
+
 /* Paragraphs */
 .card.kindle p {
     margin: 0 0 14px 0;

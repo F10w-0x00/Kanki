@@ -45,6 +45,7 @@
     var cardBBack = null;
     var slotFinished = null;
     var noteStyleEl = null;
+    var prefetchStyleEl = null;
     var fontOverrideEl = null;
     var userFontOverrideEl = null;
     var lastUserFontCss = null;
@@ -83,8 +84,9 @@
                 continue;
             }
 
-            // Handle astral-plane Emoji surrogate pairs (U+1F000..U+1FAFF -> tofu on Kindle OS 5.14)
-            if (code >= 0xD83C && code <= 0xDBFF && i + 1 < str.length) {
+            // Strip ONLY astral-plane Emoji high surrogates (0xD83C..0xD83E -> U+1F000..U+1FBFF),
+            // explicitly preserving CJK Extension B-F (0xD840..0xD87F, e.g. U+20000).
+            if (code >= 0xD83C && code <= 0xD83E && i + 1 < str.length) {
                 var low = str.charCodeAt(i + 1);
                 if (low >= 0xDC00 && low <= 0xDFFF) {
                     i++; // consume low surrogate
@@ -94,9 +96,13 @@
                 }
             }
 
-            // Replace common BMP Emoji / Dingbat glyphs missing on Kindle OS 5.14
-            if (code === 0x2705 || code === 0x2714) { out.push(uiLang === 'zh' ? '[\u5bf9]' : '[OK]'); continue; }
-            if (code === 0x274C || code === 0x2716) { out.push(uiLang === 'zh' ? '[\u9519]' : '[X]'); continue; }
+            // Preserve / map common BMP symbols missing on Kindle OS 5.14 to readable zero-tofu substitutes
+            if (code === 0x2705 || code === 0x2714 || code === 0x2713) { out.push(uiLang === 'zh' ? '[\u5bf9]' : '[OK]'); continue; }
+            if (code === 0x274C || code === 0x2716 || code === 0x2717) { out.push(uiLang === 'zh' ? '[\u9519]' : '[X]'); continue; }
+            if (code === 0x2642) { out.push(uiLang === 'zh' ? '(\u96c4)' : '(M)'); continue; }
+            if (code === 0x2640) { out.push(uiLang === 'zh' ? '(\u96cc)' : '(F)'); continue; }
+            if (code === 0x2605) { out.push('[*]'); continue; }
+            if (code === 0x2606) { out.push('[ ]'); continue; }
             if (code === 0x26A0) {
                 if (i + 1 < str.length && str.charCodeAt(i + 1) === 0xFE0F) i++;
                 out.push('[!]');
@@ -104,7 +110,6 @@
             }
             if (code === 0xFE0F) continue;
             if (code >= 0x2600 && code <= 0x27BF) {
-                // Keep basic geometry/check/star/bullet symbols that exist in standard fonts? No, strip tofu risk
                 continue;
             }
 
@@ -184,10 +189,10 @@
         // 1. Strip dangerous/unused executable tags
         var clean = String(html).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
 
-        // 2. Replace unsupported media with clean monochrome notice badges (zero tofu / broken icons)
+        // 2. Replace disabled/unsupported media with clean monochrome badges (0 media fetches)
         var lblAudio = uiLang === 'zh' ? '[\u4e0d\u652f\u6301\u97f3\u9891]' : '[Audio unsupported]';
         var lblVideo = uiLang === 'zh' ? '[\u4e0d\u652f\u6301\u89c6\u9891/\u5d4c\u5165\u5185\u5bb9]' : '[Video/Embed unsupported]';
-        var lblImage = uiLang === 'zh' ? '[\u4e0d\u652f\u6301\u56fe\u7247]' : '[Image unsupported]';
+        var lblImage = uiLang === 'zh' ? '[\u56fe\u7247]' : '[Image]';
         clean = clean.replace(/\[sound:[^\]]+\]/gi, '<span class="eink-unsupported">' + lblAudio + '</span>');
         clean = clean.replace(/<audio\b[^>]*>[\s\S]*?<\/audio>/gi, '<span class="eink-unsupported">' + lblAudio + '</span>');
         clean = clean.replace(/<audio\b[^>]*\/?>/gi, '<span class="eink-unsupported">' + lblAudio + '</span>');
@@ -201,9 +206,10 @@
         // 3. Anti-tofu sanitization (strip invisible control chars & Kindle-unsupported Emoji)
         clean = sanitizeUnicodeForKindle(clean);
 
-        // 4. Protect existing math delimiters before scanning for bare \ce{...}
+        // 4. Protect standard Anki math delimiters (\(...\), \[...\], $$...$$) and escaped \$
+        //    so single-$ currency strings ($5 to $10) are never treated as LaTeX math.
         var mathBlocks = [];
-        var protectedHtml = clean.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\$[\s\S]*?\$|\\\([\s\S]*?\\\))/g, function (match) {
+        var protectedHtml = clean.replace(/(\\\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$)/g, function (match) {
             mathBlocks.push(match);
             return '___KANKI_MATH_' + (mathBlocks.length - 1) + '___';
         });
@@ -294,6 +300,7 @@
     }
 
     var lastAppliedCss = null;
+    var lastPrefetchCss = null;
 
     function applyNoteCss(css) {
         var next = css || '';
@@ -301,6 +308,33 @@
         lastAppliedCss = next;
         if (noteStyleEl) {
             noteStyleEl.textContent = next;
+        }
+    }
+
+    // Scope prefetched note CSS strictly to the inactive slot group (.group-a / .group-b)
+    // so offscreen MathJax/fitWideEquations measurements see next.css without affecting active card.
+    function scopeCssToGroup(css, group) {
+        if (!css) return '';
+        var prefix = (group === 'A') ? '.group-a ' : '.group-b ';
+        return String(css).replace(/(^|\})\s*([^@{}][^{}]*?)\{/g, function (all, lead, selectors) {
+            var parts = selectors.split(',');
+            var scoped = [];
+            for (var i = 0; i < parts.length; i++) {
+                var s = parts[i].replace(/^\s+|\s+$/g, '');
+                if (!s) continue;
+                scoped.push(prefix + s);
+            }
+            if (scoped.length === 0) return all;
+            return (lead || '') + ' ' + scoped.join(', ') + ' {';
+        });
+    }
+
+    function applyPrefetchCss(css, group) {
+        var next = css ? scopeCssToGroup(css, group) : '';
+        if (next === lastPrefetchCss) return;
+        lastPrefetchCss = next;
+        if (prefetchStyleEl) {
+            prefetchStyleEl.textContent = next;
         }
     }
 
@@ -554,7 +588,7 @@
             extensions: ['tex2jax.js'],
             jax: ['input/TeX', 'output/HTML-CSS'],
             tex2jax: {
-                inlineMath: [['$', '$'], ['\\(', '\\)']],
+                inlineMath: [['\\(', '\\)']],
                 displayMath: [['$$', '$$'], ['\\[', '\\]']],
                 processEscapes: true
             },
@@ -658,14 +692,21 @@
         return isFlipped ? g.backView : g.frontView;
     }
 
+    function slotGroupClass(view) {
+        if (view === slotAFront || view === slotABack) return ' group-a';
+        if (view === slotBFront || view === slotBBack) return ' group-b';
+        return '';
+    }
+
     function setVisibleSlot(targetView) {
         var all = [slotAFront, slotABack, slotBFront, slotBBack, slotFinished];
         for (var i = 0; i < all.length; i++) {
             if (!all[i]) continue;
+            var grp = slotGroupClass(all[i]);
             if (all[i] === targetView) {
-                all[i].className = 'slot-viewport';
+                all[i].className = 'slot-viewport' + grp;
             } else {
-                all[i].className = 'slot-viewport offscreen';
+                all[i].className = 'slot-viewport offscreen' + grp;
             }
         }
     }
@@ -769,6 +810,7 @@
         if (!nextCard) {
             prefetchedCardId = 0;
             prefetchedCardCss = '';
+            applyPrefetchCss('', inactiveGroup);
             prefetchedFrontRaw = '';
             prefetchedBackRaw = '';
             clearSlotJax(bg.frontCard);
@@ -780,6 +822,7 @@
         backReady[inactiveGroup] = false;
         backInFlight[inactiveGroup] = false;
         prefetchedCardCss = nextCard.css || '';
+        applyPrefetchCss(prefetchedCardCss, inactiveGroup);
         prefetchedFrontRaw = nextCard.question_html || '';
         prefetchedBackRaw = nextCard.answer_html || '';
         var expectedGen = gen || renderGen;
@@ -818,8 +861,11 @@
 
         setConfig: function (cfg) {
             if (!cfg) return;
+            var fontChanged = false;
             if (typeof cfg.font_size_px === 'number') {
+                var prevFont = fontSizePx;
                 applyFontSize(cfg.font_size_px);
+                fontChanged = (fontSizePx !== prevFont);
             }
             if (typeof cfg.lang === 'string') {
                 applyUiLang(cfg.lang);
@@ -827,12 +873,23 @@
             if (typeof cfg.user_font_css === 'string') {
                 applyUserFontCss(cfg.user_font_css);
             }
-            // Refit active viewport & report updated pagination after font change
-            var vp = getActiveViewport();
-            if (vp && vp.className === 'slot-viewport') {
+            // Refit active front + back AND prefetched slots on font-size change
+            if (activeCardId !== 0) {
                 var g = getGroupSlots(activeGroup);
-                fitWideEquations(isFlipped ? g.backCard : g.frontCard);
-                emitPageState();
+                fitWideEquations(g.frontCard);
+                if (backReady[activeGroup]) {
+                    fitWideEquations(g.backCard);
+                }
+            }
+            if (prefetchedCardId !== 0) {
+                var inactiveGroup = (activeGroup === 'A') ? 'B' : 'A';
+                var bg = getGroupSlots(inactiveGroup);
+                fitWideEquations(bg.frontCard);
+                fitWideEquations(bg.backCard);
+            }
+            var vp = getActiveViewport();
+            if (vp && vp.className && vp.className.indexOf('offscreen') === -1) {
+                emitPageState(fontChanged);
             }
         },
 
@@ -863,6 +920,7 @@
             activeBackRaw = cur.answer_html || '';
             prefetchedCardId = 0;
             applyNoteCss(activeCardCss);
+            applyPrefetchCss('', 'B');
 
             var g = getGroupSlots('A');
             resetPageIndex(g.frontView);
@@ -986,6 +1044,7 @@
             activeFrontRaw = prefetchedFrontRaw;
             activeBackRaw = prefetchedBackRaw;
             applyNoteCss(activeCardCss);
+            applyPrefetchCss('', activeGroup);
 
             var g = getGroupSlots(activeGroup);
             if (g.frontCard && g.frontCard.style) g.frontCard.style.visibility = 'visible';
@@ -1026,6 +1085,7 @@
             activeBackRaw = '';
             prefetchedFrontRaw = '';
             prefetchedBackRaw = '';
+            applyPrefetchCss('', 'B');
             isFlipped = false;
             clearAllSlots();
             var subEl = document.getElementById('finished-sub');
@@ -1052,6 +1112,7 @@
             activeCardCss = '';
             prefetchedCardCss = '';
             applyNoteCss('');
+            applyPrefetchCss('', 'B');
             activeFrontRaw = '';
             activeBackRaw = '';
             prefetchedFrontRaw = '';
@@ -1090,6 +1151,7 @@
         cardBBack = document.getElementById('card-b-back');
         slotFinished = document.getElementById('slot-finished');
         noteStyleEl = document.getElementById('card-note-style');
+        prefetchStyleEl = document.getElementById('card-prefetch-note-style');
         fontOverrideEl = document.getElementById('card-font-override');
         userFontOverrideEl = document.getElementById('card-user-font-override');
 

@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 12 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **30** | **30 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **31** | **31 / 39** |
 
 ---
 
@@ -216,7 +216,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/{mod,review_view,theme}.rs`, `src/anki/{mod,sync}.rs`, `src/logic/mod.rs`
   - **Acceptance Criteria**: Unit tests verify `DeckBrowserState` caches visible list cleanly across collapse/update and `extract_intervals` runs once per card; tapping `A+` 5× rapidly produces exactly 1 `config.ini` disk write.
 
-- [ ] **P1-12: Fix Unicode sanitizer, standard Anki math delimiters, CSS isolation & overflow (images stay disabled)**
+- [x] **P1-12: Fix Unicode sanitizer, standard Anki math delimiters, CSS isolation & overflow (images stay disabled)**
   - **Scope**: Narrow `sanitizeUnicodeForKindle` (`views/card.js:79`) astral stripping from `0xD83C..0xDBFF` to emoji high surrogates `0xD83C..0xD83E` so CJK Extension B–F (`0xD840..0xD87F`) are preserved, and preserve/map useful symbols (`✓`, `✗`, `♂`, `♀`, `★`, `☆`). Remove single-`$` from MathJax `inlineMath` and preprocessor regex (keeping standard Anki `\(...\)` and `\[...\]` plus `$$...$$`, respecting `\$`). Keep images disabled with clean lightweight `[Image]`/`[图片]` placeholder (`<img>` stripped with 0 network/disk image fetches). Place `<style id="card-note-style">` *before* `card.css` and `card-font-override` so note CSS cannot break E-Ink black contrast or font-size scaling. Refit back + prefetched slots on font-size change, apply `next.css` during prefetch measurement, and add responsive overflow/wrapping rules for `<table>`, `<pre>`, `<code>`, and `<svg>`.
   - **Targets**: `views/card.html`, `views/card.css`, `views/card.js`
   - **Acceptance Criteria**: `tools/test_card_engine.js` asserts CJK Ext B (`𠀀`), `$5 to $10` currency strings, `[Image]` placeholder, and wide `<table>`/`<pre>` render without data loss or overflow; `tools/check_es5.js` passes.

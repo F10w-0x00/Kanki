@@ -4,8 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Kanki Card Canvas</title>
-    <link rel="stylesheet" href="card.css">
     <style id="card-note-style"></style>
+    <style id="card-prefetch-note-style"></style>
+    <link rel="stylesheet" href="card.css">
     <style id="card-font-override"></style>
     <style id="card-user-font-override"></style>
     <!-- Battle-Tested Primary Math Engine for Kindle PW3 WebKitGTK 1.0: MathJax 2.7.9 -->
@@ -33,7 +34,7 @@
             extensions: ["tex2jax.js"],
             jax: ["input/TeX", "output/HTML-CSS"],
             tex2jax: {
-                inlineMath: [["$", "$"], ["\\(", "\\)"]],
+                inlineMath: [["\\(", "\\)"]],
                 displayMath: [["$$", "$$"], ["\\[", "\\]"]],
                 processEscapes: true
             },
@@ -70,24 +71,24 @@
 </head>
 <body>
     <!-- Group A: 2 Slots (Front / Back) -->
-    <div id="slot-a-front" class="slot-viewport">
+    <div id="slot-a-front" class="slot-viewport group-a">
         <div class="slot-scroller">
             <div id="card-a-front" class="card kindle"></div>
         </div>
     </div>
-    <div id="slot-a-back" class="slot-viewport offscreen">
+    <div id="slot-a-back" class="slot-viewport offscreen group-a">
         <div class="slot-scroller">
             <div id="card-a-back" class="card kindle"></div>
         </div>
     </div>
 
     <!-- Group B: 2 Prefetch Slots (Front / Back) -->
-    <div id="slot-b-front" class="slot-viewport offscreen">
+    <div id="slot-b-front" class="slot-viewport offscreen group-b">
         <div class="slot-scroller">
             <div id="card-b-front" class="card kindle"></div>
         </div>
     </div>
-    <div id="slot-b-back" class="slot-viewport offscreen">
+    <div id="slot-b-back" class="slot-viewport offscreen group-b">
         <div class="slot-scroller">
             <div id="card-b-back" class="card kindle"></div>
         </div>

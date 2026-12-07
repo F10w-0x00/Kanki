@@ -23,7 +23,7 @@ function createMockEnv(userAgent) {
     var ids = [
         'slot-a-front', 'slot-a-back', 'slot-b-front', 'slot-b-back',
         'card-a-front', 'card-a-back', 'card-b-front', 'card-b-back',
-        'slot-finished', 'card-note-style', 'card-font-override', 'card-user-font-override', 'finished-title', 'finished-sub'
+        'slot-finished', 'card-note-style', 'card-prefetch-note-style', 'card-font-override', 'card-user-font-override', 'finished-title', 'finished-sub'
     ];
     for (var i = 0; i < ids.length; i++) {
         elements[ids[i]] = {
@@ -186,14 +186,14 @@ assert.ok(pp('<span style="background-color: yellow">hl</span>').indexOf('class=
 assert.strictEqual(pp('<span style="color: #555555">gray</span>').indexOf('eink-color'), -1, 'Neutral gray must not get artificial underline');
 assert.ok(pp('Listen [sound:test_01.mp3]').indexOf('[Audio unsupported]') !== -1);
 assert.ok(pp('<video src="a.mp4"></video>').indexOf('[Video/Embed unsupported]') !== -1);
-assert.ok(pp('Figure: <img src="fig1.png">').indexOf('[Image unsupported]') !== -1);
+assert.ok(pp('Figure: <img src="fig1.png">').indexOf('[Image]') !== -1);
 assert.strictEqual(pp('\u2068OK\u2069 \uD83C\uDF89 \u2705 \u274C \u26A0\uFE0F'), 'OK  [OK] [X] [!]');
 // Switch to Chinese and verify localized placeholders & finished title
 env.engine.setConfig({ lang: 'zh' });
 assert.strictEqual(env.engine.getState().uiLang, 'zh');
 assert.ok(pp('Listen [sound:test_01.mp3]').indexOf('[\u4e0d\u652f\u6301\u97f3\u9891]') !== -1);
 assert.ok(pp('<video src="a.mp4"></video>').indexOf('[\u4e0d\u652f\u6301\u89c6\u9891/\u5d4c\u5165\u5185\u5bb9]') !== -1);
-assert.ok(pp('Figure: <img src="fig1.png">').indexOf('[\u4e0d\u652f\u6301\u56fe\u7247]') !== -1);
+assert.ok(pp('Figure: <img src="fig1.png">').indexOf('[\u56fe\u7247]') !== -1);
 assert.strictEqual(pp('\u2068OK\u2069 \uD83C\uDF89 \u2705 \u274C \u26A0\uFE0F'), 'OK  [\u5bf9] [\u9519] [!]');
 assert.strictEqual(env.elements['finished-title'].textContent, '\u4eca\u65e5\u590d\u4e60\u5df2\u5b8c\u6210');
 env.engine.setConfig({ lang: 'en' });
@@ -227,7 +227,7 @@ assert.strictEqual(env.elements['card-note-style'].textContent, '.c101{}');
 env.engine.flipToAnswer();
 assert.strictEqual(env.engine.getState().isFlipped, true);
 assert.strictEqual(env.elements['card-a-back'].innerHTML, 'A101');
-assert.strictEqual(env.elements['slot-a-back'].className, 'slot-viewport');
+assert.strictEqual(env.elements['slot-a-back'].className, 'slot-viewport group-a');
 
 env.flushTimers();
 assert.strictEqual(env.engine.getState().prefetchedCardId, 102);
@@ -245,7 +245,7 @@ assert.strictEqual(okSwap, true);
 assert.strictEqual(env.engine.getState().activeGroup, 'B');
 assert.strictEqual(env.engine.getState().activeCardId, 102);
 assert.strictEqual(env.elements['card-note-style'].textContent, '.c102{}');
-assert.strictEqual(env.elements['slot-b-front'].className, 'slot-viewport');
+assert.strictEqual(env.elements['slot-b-front'].className, 'slot-viewport group-b');
 console.log('[PASS] Test 4: Atomic single-frame reveal & Card-ID verified 4-slot pipeline pass.');
 
 // Test 5: Discrete 85% viewport pagination (deterministic page stops, exact clamp)
@@ -484,7 +484,7 @@ assert.strictEqual(
 );
 assert.strictEqual(
     asyncEnv.elements['slot-a-back'].className,
-    'slot-viewport offscreen',
+    'slot-viewport offscreen group-a',
     'back viewport must not switch onscreen until MathJax finishes'
 );
 assert.strictEqual(
@@ -496,7 +496,7 @@ assert.strictEqual(
 // Complete back MathJax -> atomic reveal + 1 FLIP_DONE + 0 duplicate PAGE_STATE
 deferredBackCallbacks.shift()();
 assert.strictEqual(asyncEnv.elements['card-a-back'].style.visibility, 'visible');
-assert.strictEqual(asyncEnv.elements['slot-a-back'].className, 'slot-viewport');
+assert.strictEqual(asyncEnv.elements['slot-a-back'].className, 'slot-viewport group-a');
 assert.strictEqual(
     asyncEnv.titles.filter(function (t) { return t.indexOf('KA:FLIP_DONE:') === 0; }).length,
     1,
@@ -509,4 +509,63 @@ assert.strictEqual(
 );
 console.log('[PASS] Test 13: Mid-back-render flipToAnswer defers atomic reveal and emits 1 FLIP_DONE with 0 redundant PAGE_STATE.');
 
-console.log('=== ALL 13 CARD ENGINE UNIT TESTS PASSED ===');
+// Test 14: CJK Ext B preservation, emoji stripping, useful symbol mapping, single-$ currency, CSS cascade & overflow
+var p12Env = createMockEnv();
+var pp12 = p12Env.engine._preprocessCardHtml;
+// CJK Extension B (U+20000 = \uD840\uDC00) MUST be preserved while astral emoji (\uD83C\uDF89, \uD83D\uDE00, \uD83E\uDD14) are stripped
+var cjkExtB = '\uD840\uDC00';
+assert.strictEqual(pp12('Rare CJK: ' + cjkExtB + ' \uD83C\uDF89\uD83D\uDE00\uD83E\uDD14 end'), 'Rare CJK: ' + cjkExtB + '  end');
+// Useful BMP symbols map cleanly (zero tofu / silent deletion)
+assert.strictEqual(pp12('\u2713 \u2717 \u2642 \u2640 \u2605 \u2606'), '[OK] [X] (M) (F) [*] [ ]');
+p12Env.engine.setConfig({ lang: 'zh' });
+assert.strictEqual(pp12('\u2713 \u2717 \u2642 \u2640 \u2605 \u2606'), '[\u5bf9] [\u9519] (\u96c4) (\u96cc) [*] [ ]');
+p12Env.engine.setConfig({ lang: 'en' });
+// Single-$ currency text must never be mangled as LaTeX math (while \ce, \(...\), $$...$$ work)
+assert.strictEqual(pp12('Price is $5 to $10 and $100 to $200.'), 'Price is $5 to $10 and $100 to $200.');
+assert.strictEqual(pp12('Cost $5, formula \\(x^2\\), chem \\ce{H2O}, escaped \\$20'), 'Cost $5, formula \\(x^2\\), chem \\(\\ce{H2O}\\), escaped \\$20');
+// Verify MathJax inlineMath removed ["$", "$"] in both card.html and card.js
+assert.strictEqual(cardHtmlCode.indexOf('["$", "$"]'), -1, 'card.html must not enable single-$ inlineMath');
+assert.strictEqual(cardJsCode.indexOf("['$', '$']"), -1, 'card.js must not enable single-$ inlineMath');
+// Verify #card-note-style precedes card.css and card-font-override in card.html
+assert.ok(
+    cardHtmlCode.indexOf('id="card-note-style"') < cardHtmlCode.indexOf('href="card.css"'),
+    '#card-note-style must appear BEFORE card.css so E-Ink contrast & font rules win'
+);
+assert.ok(
+    cardHtmlCode.indexOf('href="card.css"') < cardHtmlCode.indexOf('id="card-font-override"'),
+    'card.css must appear BEFORE #card-font-override'
+);
+// Verify card.css includes responsive containment for table, pre, code, svg
+assert.ok(cardCssCode.indexOf('.card.kindle table') !== -1 && cardCssCode.indexOf('table-layout: fixed') !== -1);
+assert.ok(cardCssCode.indexOf('.card.kindle pre') !== -1 && cardCssCode.indexOf('white-space: pre-wrap') !== -1);
+assert.ok(cardCssCode.indexOf('.card.kindle svg') !== -1 && cardCssCode.indexOf('max-width: 100%') !== -1);
+console.log('[PASS] Test 14: CJK Ext B preserved, emojis stripped, symbols mapped, $5-$10 currency safe, CSS cascade & overflow verified.');
+
+// Test 15: Prefetch applies scoped next.css cleanly & setConfig font change refits active + back + prefetched slots
+var pfEnv = createMockEnv();
+var fitCalls = [];
+['card-a-front', 'card-a-back', 'card-b-front', 'card-b-back'].forEach(function (id) {
+    pfEnv.elements[id].querySelectorAll = function (sel) {
+        if (sel === '.MathJax_Display') fitCalls.push(id);
+        return [];
+    };
+});
+pfEnv.engine.renderImmediate({
+    current: { card_id: 701, question_html: 'Q701', answer_html: 'A701', css: '.active-cls { padding: 4px; }' },
+    next: { card_id: 702, question_html: 'Q702', answer_html: 'A702', css: '.next-cls { padding: 12px; }' }
+});
+pfEnv.flushTimers();
+assert.strictEqual(pfEnv.elements['card-note-style'].textContent, '.active-cls { padding: 4px; }');
+assert.ok(
+    pfEnv.elements['card-prefetch-note-style'].textContent.indexOf('.group-b .next-cls') !== -1,
+    'prefetch must scope next.css to .group-b in #card-prefetch-note-style without clobbering active CSS'
+);
+fitCalls.length = 0;
+pfEnv.engine.setConfig({ font_size_px: 48 });
+assert.ok(fitCalls.indexOf('card-a-front') !== -1, 'setConfig must refit active front');
+assert.ok(fitCalls.indexOf('card-a-back') !== -1, 'setConfig must refit active back');
+assert.ok(fitCalls.indexOf('card-b-front') !== -1, 'setConfig must refit prefetched front');
+assert.ok(fitCalls.indexOf('card-b-back') !== -1, 'setConfig must refit prefetched back');
+console.log('[PASS] Test 15: Prefetch scopes next.css cleanly and font changes refit front, back, and prefetched slots.');
+
+console.log('=== ALL 15 CARD ENGINE UNIT TESTS PASSED ===');
