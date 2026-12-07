@@ -10,6 +10,7 @@ use crate::config::AppConfig;
 use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::i18n::UiLang;
+use crate::logic::truncate_wrapped_message;
 use crate::ui::theme::*;
 
 const BTN_SETTINGS_BACK: Rect = Rect::new(18.0, 14.0, 138.0, 56.0);
@@ -86,8 +87,10 @@ impl SettingsView {
         top_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
         top_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
         top_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
+        bg_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
         entry_focus_in: unsafe extern "C" fn(*mut GtkWidget, gpointer, gpointer) -> gboolean,
         entry_focus_out: unsafe extern "C" fn(*mut GtkWidget, gpointer, gpointer) -> gboolean,
+        entry_activate: unsafe extern "C" fn(*mut GtkWidget, gpointer),
         ctrl_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
         ctrl_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
         ctrl_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
@@ -110,6 +113,13 @@ impl SettingsView {
         connect_raw(top_area, "button-release-event", top_release as usize);
         gtk_box_pack_start(root, top_area, FALSE, FALSE, 0);
 
+        // Clickable white background wrapper so tapping blank Settings space clears focus & dismisses OSK
+        let bg_box = gtk_event_box_new();
+        gtk_event_box_set_visible_window(bg_box, TRUE);
+        gtk_widget_modify_bg(bg_box, GTK_STATE_NORMAL, &white);
+        gtk_widget_add_events(bg_box, GDK_BUTTON_PRESS_MASK);
+        connect_raw(bg_box, "button-press-event", bg_press as usize);
+
         // Upper-screen native GtkEntry form (keeps all 3 inputs well above bottom ~520px LIPC keyboard)
         let form = gtk_vbox_new(FALSE, 14);
         gtk_container_set_border_width(form, 44);
@@ -123,24 +133,28 @@ impl SettingsView {
         let lang = UiLang::default();
         let status_label = make_label(lang.status_signed_out(), f_status);
         gtk_label_set_line_wrap(status_label, TRUE);
+        gtk_label_set_max_width_chars(status_label, 52);
+        gtk_widget_set_size_request(status_label, CTRL_W, 68);
         gtk_box_pack_start(form, status_label, FALSE, FALSE, 4);
 
         let lbl_user = make_label(lang.lbl_email(), f_label);
-        let entry_user = make_entry(f_entry, true, entry_focus_in, entry_focus_out);
+        let entry_user = make_entry(f_entry, true, entry_focus_in, entry_focus_out, entry_activate);
         gtk_box_pack_start(form, lbl_user, FALSE, FALSE, 0);
         gtk_box_pack_start(form, entry_user, FALSE, FALSE, 0);
 
         let lbl_pass = make_label(lang.lbl_password(), f_label);
-        let entry_pass = make_entry(f_entry, false, entry_focus_in, entry_focus_out);
+        let entry_pass =
+            make_entry(f_entry, false, entry_focus_in, entry_focus_out, entry_activate);
         gtk_box_pack_start(form, lbl_pass, FALSE, FALSE, 0);
         gtk_box_pack_start(form, entry_pass, FALSE, FALSE, 0);
 
         let lbl_srv = make_label(lang.lbl_server(), f_label);
-        let entry_server = make_entry(f_entry, true, entry_focus_in, entry_focus_out);
+        let entry_server =
+            make_entry(f_entry, true, entry_focus_in, entry_focus_out, entry_activate);
         gtk_box_pack_start(form, lbl_srv, FALSE, FALSE, 0);
         gtk_box_pack_start(form, entry_server, FALSE, FALSE, 0);
 
-        // Pure-white PangoCairo controls (Account buttons + Font size + Interface language)
+        // Pure-white PangoCairo controls (Account buttons + Font size + Language + Focus timer)
         let controls_area = gtk_drawing_area_new();
         gtk_widget_set_size_request(controls_area, CTRL_W, CTRL_H);
         gtk_widget_add_events(
@@ -156,7 +170,8 @@ impl SettingsView {
         pango_font_description_free(f_status);
         pango_font_description_free(f_entry);
 
-        gtk_box_pack_start(root, form, FALSE, FALSE, 0);
+        gtk_container_add(bg_box, form);
+        gtk_box_pack_start(root, bg_box, TRUE, TRUE, 0);
 
         Self {
             root,
@@ -178,6 +193,17 @@ impl SettingsView {
     }
 
     pub unsafe fn sync_from_config(&mut self, cfg: &AppConfig, custom_status: Option<&str>) {
+        self.sync_language_preserving_entries(cfg, custom_status);
+        set_entry_text(self.entry_server, &cfg.sync_server);
+    }
+
+    /// Update localized labels and reading controls without overwriting unsaved text typed
+    /// in `entry_user`, `entry_pass`, or `entry_server`.
+    pub unsafe fn sync_language_preserving_entries(
+        &mut self,
+        cfg: &AppConfig,
+        custom_status: Option<&str>,
+    ) {
         self.lang = cfg.language;
         self.font_size_px = cfg.font_size_px;
         self.focus_timer_secs = cfg.focus_timer_secs;
@@ -185,14 +211,13 @@ impl SettingsView {
         set_label_text(self.lbl_pass, cfg.language.lbl_password());
         set_label_text(self.lbl_srv, cfg.language.lbl_server());
         self.set_status_for_config(cfg, custom_status);
-        set_entry_text(self.entry_server, &cfg.sync_server);
         gtk_widget_queue_draw(self.top_area);
         gtk_widget_queue_draw(self.controls_area);
     }
 
     pub unsafe fn set_status_for_config(&self, cfg: &AppConfig, custom_status: Option<&str>) {
         let status_text = match custom_status {
-            Some(msg) => msg.to_string(),
+            Some(msg) => truncate_wrapped_message(msg, CTRL_W as f64, 24.0, 2),
             None if !cfg.hkey.trim().is_empty() => cfg.language.status_signed_in().to_string(),
             None => cfg.language.status_signed_out().to_string(),
         };
@@ -427,7 +452,8 @@ impl SettingsView {
         );
     }
 
-    pub unsafe fn on_ctrl_press(&mut self, x: f64, y: f64) {
+    /// Returns `true` if the press landed on a control button, `false` on blank space.
+    pub unsafe fn on_ctrl_press(&mut self, x: f64, y: f64) -> bool {
         let prev = self.ctrl_pressed;
         self.ctrl_pressed = if BTN_LOGIN.contains(x, y) {
             CtrlPress::Login
@@ -458,6 +484,7 @@ impl SettingsView {
                 queue_draw_rect(self.controls_area, r);
             }
         }
+        self.ctrl_pressed != CtrlPress::None
     }
 
     pub unsafe fn on_ctrl_release(&mut self, x: f64, y: f64) -> SettingsAction {
@@ -495,6 +522,7 @@ unsafe fn make_entry(
     visible: bool,
     focus_in: unsafe extern "C" fn(*mut GtkWidget, gpointer, gpointer) -> gboolean,
     focus_out: unsafe extern "C" fn(*mut GtkWidget, gpointer, gpointer) -> gboolean,
+    activate: unsafe extern "C" fn(*mut GtkWidget, gpointer),
 ) -> *mut GtkWidget {
     let e = gtk_entry_new();
     gtk_widget_set_size_request(e, -1, 60);
@@ -502,6 +530,7 @@ unsafe fn make_entry(
     gtk_entry_set_visibility(e, if visible { TRUE } else { FALSE });
     connect_raw(e, "focus-in-event", focus_in as usize);
     connect_raw(e, "focus-out-event", focus_out as usize);
+    connect_raw(e, "activate", activate as usize);
     e
 }
 

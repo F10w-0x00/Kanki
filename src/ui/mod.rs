@@ -36,7 +36,7 @@ use crate::logic::{
     is_primary_button_press, is_primary_button_release, js_safe_json, plan_choice_dialog_layout,
     AutoRefreshCounter, CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker,
     FocusTimerState, ModalGuard, TapDebouncer, CHOICE_DIALOG_PAD_X, CHOICE_DIALOG_PAD_Y,
-    CHOICE_DIALOG_W,
+    CHOICE_DIALOG_W, OSK_FOCUS_OUT_DEBOUNCE_MS,
 };
 use crate::ui::deck_view::{DeckAction, DeckView, DECK_BANNER_RECT};
 use crate::ui::review_view::{
@@ -114,6 +114,7 @@ struct AppController {
     login_rx: Option<Receiver<LoginOutcome>>,
     banner_clear_timer: Option<guint>,
     review_notice_timer: Option<guint>,
+    pending_osk_close_timer: Option<guint>,
     signal_pipe_fd: Option<i32>,
     signal_watch_id: Option<guint>,
     lipc_watcher: Option<eink::LipcWatcher>,
@@ -248,8 +249,10 @@ pub fn run_application() {
             on_settings_top_expose,
             on_settings_top_press,
             on_settings_top_release,
+            on_settings_bg_press,
             on_entry_focus_in,
             on_entry_focus_out,
+            on_entry_activate,
             on_settings_ctrl_expose,
             on_settings_ctrl_press,
             on_settings_ctrl_release,
@@ -293,6 +296,7 @@ pub fn run_application() {
                 login_rx: None,
                 banner_clear_timer: None,
                 review_notice_timer: None,
+                pending_osk_close_timer: None,
                 signal_pipe_fd: None,
                 signal_watch_id: None,
                 lipc_watcher: None,
@@ -1431,6 +1435,9 @@ fn shutdown_cleanly() {
             if let Some(id) = app.review_notice_timer.take() {
                 g_source_remove(id);
             }
+            if let Some(id) = app.pending_osk_close_timer.take() {
+                g_source_remove(id);
+            }
             if let Some(id) = app.signal_watch_id.take() {
                 g_source_remove(id);
             }
@@ -2057,7 +2064,7 @@ unsafe extern "C" fn on_settings_top_release(
     let back = with_app(|app| app.settings_view.on_top_release((*event).x, (*event).y))
         .unwrap_or(false);
     if back {
-        eink::close_keyboard();
+        dismiss_osk_immediately();
         let nav = with_app(|app| {
             let ret = app.settings_return_page;
             let mut refresh_adv = None;
@@ -2114,14 +2121,58 @@ unsafe extern "C" fn on_settings_top_release(
     TRUE
 }
 
+unsafe fn dismiss_osk_immediately() {
+    with_app(|app| {
+        if let Some(id) = app.pending_osk_close_timer.take() {
+            g_source_remove(id);
+        }
+    });
+    eink::close_keyboard();
+}
+
+unsafe extern "C" fn on_osk_close_timeout(_data: gpointer) -> gboolean {
+    with_app(|app| {
+        app.pending_osk_close_timer = None;
+    });
+    eink::close_keyboard();
+    FALSE
+}
+
+unsafe extern "C" fn on_settings_bg_press(
+    _w: *mut GtkWidget,
+    event: *mut GdkEventButton,
+    _data: gpointer,
+) -> gboolean {
+    if !is_valid_press_event(event) {
+        return FALSE;
+    }
+    let win = with_app_ref(|app| app.window);
+    if let Some(window) = win {
+        gtk_window_set_focus(window, ptr::null_mut());
+    }
+    dismiss_osk_immediately();
+    FALSE
+}
+
 unsafe extern "C" fn on_entry_focus_in(
     _w: *mut GtkWidget,
     _ev: gpointer,
     _data: gpointer,
 ) -> gboolean {
-    let on_settings = with_app_ref(|app| gtk_notebook_get_current_page(app.notebook) == PAGE_SETTINGS)
-        .unwrap_or(false);
-    if on_settings {
+    let (on_settings, switched_between_entries) = with_app(|app| {
+        let canceled = if let Some(id) = app.pending_osk_close_timer.take() {
+            g_source_remove(id);
+            true
+        } else {
+            false
+        };
+        (
+            gtk_notebook_get_current_page(app.notebook) == PAGE_SETTINGS,
+            canceled,
+        )
+    })
+    .unwrap_or((false, false));
+    if on_settings && !switched_between_entries {
         eink::open_keyboard();
     }
     FALSE
@@ -2132,8 +2183,49 @@ unsafe extern "C" fn on_entry_focus_out(
     _ev: gpointer,
     _data: gpointer,
 ) -> gboolean {
-    eink::close_keyboard();
+    // Debounce close by 80ms so tapping directly from Email -> Password -> Server
+    // cancels the pending close cleanly and never flickers the Kindle OSK.
+    with_app(|app| {
+        if let Some(id) = app.pending_osk_close_timer.take() {
+            g_source_remove(id);
+        }
+        app.pending_osk_close_timer = Some(g_timeout_add(
+            OSK_FOCUS_OUT_DEBOUNCE_MS,
+            on_osk_close_timeout,
+            ptr::null_mut(),
+        ));
+    });
     FALSE
+}
+
+unsafe extern "C" fn on_entry_activate(entry: *mut GtkWidget, _data: gpointer) {
+    enum ActivateNext {
+        FocusWidget(*mut GtkWidget),
+        Action(SettingsAction),
+        None,
+    }
+    let next = with_app_ref(|app| {
+        if entry == app.settings_view.entry_user {
+            ActivateNext::FocusWidget(app.settings_view.entry_pass)
+        } else if entry == app.settings_view.entry_pass {
+            ActivateNext::Action(SettingsAction::Login)
+        } else if entry == app.settings_view.entry_server {
+            ActivateNext::Action(SettingsAction::SaveServer)
+        } else {
+            ActivateNext::None
+        }
+    })
+    .unwrap_or(ActivateNext::None);
+
+    match next {
+        ActivateNext::FocusWidget(target) => {
+            gtk_widget_grab_focus(target);
+        }
+        ActivateNext::Action(act) => {
+            handle_settings_action(act);
+        }
+        ActivateNext::None => {}
+    }
 }
 
 unsafe extern "C" fn on_settings_ctrl_expose(
@@ -2159,7 +2251,14 @@ unsafe extern "C" fn on_settings_ctrl_press(
     if !is_valid_press_event(event) {
         return TRUE;
     }
-    with_app(|app| app.settings_view.on_ctrl_press((*event).x, (*event).y));
+    let res = with_app(|app| {
+        let hit = app.settings_view.on_ctrl_press((*event).x, (*event).y);
+        (hit, app.window)
+    });
+    if let Some((false, window)) = res {
+        gtk_window_set_focus(window, ptr::null_mut());
+        dismiss_osk_immediately();
+    }
     TRUE
 }
 
@@ -2187,7 +2286,7 @@ unsafe fn handle_settings_action(action: SettingsAction) {
     match action {
         SettingsAction::None => {}
         SettingsAction::Login => {
-            eink::close_keyboard();
+            dismiss_osk_immediately();
             let win = with_app(|app| {
                 if app.login_rx.is_some() {
                     return app.window;
@@ -2210,7 +2309,7 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             }
         }
         SettingsAction::SaveServer => {
-            eink::close_keyboard();
+            dismiss_osk_immediately();
             let win = with_app(|app| {
                 let (_, _, srv) = app.settings_view.read_credentials();
                 app.config.set_custom_sync_server(&srv);
@@ -2230,7 +2329,7 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             }
         }
         SettingsAction::Logout => {
-            eink::close_keyboard();
+            dismiss_osk_immediately();
             let win = with_app(|app| {
                 app.config.clear_sync_auth();
                 app.endpoint_fallback.record_success();
@@ -2278,7 +2377,7 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             push_card_config_to_webview();
         }
         SettingsAction::SetLang(new_lang) => {
-            eink::close_keyboard();
+            dismiss_osk_immediately();
             let res = with_app(|app| {
                 if app.config.language == new_lang {
                     return (app.window, false);
@@ -2305,7 +2404,9 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                         Some(app.config.language.err_config_save())
                     }
                 };
-                app.settings_view.sync_from_config(&app.config, save_status);
+                // Preserve any unsaved text typed in entry_server / entry_user / entry_pass
+                app.settings_view
+                    .sync_language_preserving_entries(&app.config, save_status);
                 app.deck_view.queue_redraw_all();
                 app.review_view.queue_redraw_bars();
                 println!("[CONFIG] Switched UI language -> {}", new_lang.as_code());

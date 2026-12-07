@@ -722,6 +722,19 @@ pub fn plan_choice_dialog_layout(
     }
 }
 
+/// ============================================================================
+/// 10. Kindle OSK Invocation & Focus-Out Debounce Helpers
+/// ============================================================================
+pub const OSK_FOCUS_OUT_DEBOUNCE_MS: u32 = 80;
+
+/// Format the `com.lab126.keyboard open` LIPC payload with flag `0` (plain X11 input,
+/// disabling `COMPOSITION_ENABLED` (`1`) so Kindle `kb` never attempts D-Bus composition
+/// callbacks to an unregistered service name and never spams `ServiceUnknown` in syslog).
+pub fn format_kindle_keyboard_open_arg(app_id: &str) -> String {
+    let clean = app_id.trim();
+    format!("{}:abc:0", clean)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1051,5 +1064,18 @@ mod tests {
         let crowded = plan_choice_dialog_layout("Menu", "Pick:", 10, 1448.0);
         assert!(crowded.dialog_h <= 1448.0 - 120.0);
         assert!(crowded.buttons_bottom_y <= crowded.dialog_h);
+    }
+
+    #[test]
+    fn kindle_keyboard_open_arg_disables_composition_callback_and_status_truncates_utf8() {
+        let arg = format_kindle_keyboard_open_arg("com.kanki.app");
+        assert_eq!(arg, "com.kanki.app:abc:0");
+        assert!(!arg.ends_with(":1"), "COMPOSITION_ENABLED flag 1 causes kb ServiceUnknown");
+        assert_eq!(OSK_FOCUS_OUT_DEBOUNCE_MS, 80);
+
+        let long_cjk = "连接同步服务器失败，请检查网络和自定义同步地址配置。".repeat(8);
+        let bounded = truncate_wrapped_message(&long_cjk, 984.0, 24.0, 2);
+        assert!(bounded.ends_with("..."));
+        assert!(estimate_wrapped_lines(&bounded, 984.0, 24.0) <= 2);
     }
 }

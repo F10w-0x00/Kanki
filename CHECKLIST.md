@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 9 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 10 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **27** | **27 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **28** | **28 / 39** |
 
 ---
 
@@ -186,7 +186,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/{deck_view,review_view,settings_view,mod}.rs`, `src/i18n.rs`
   - **Acceptance Criteria**: Unit tests verify `counter_start_x` calculation with 6-digit queue counts never panics, `DeckView` deep nesting (`depth = 20`) stays within bounds, and `ChoiceDialog` with a 1,000-char server message keeps all buttons inside `SCREEN_H - 120`.
 
-- [ ] **P1-6: Fix Settings OSK focus race, Enter handling & `kb` D-Bus `ServiceUnknown` errors**
+- [x] **P1-6: Fix Settings OSK focus race, Enter handling & `kb` D-Bus `ServiceUnknown` errors**
   - **Scope**: Debounce `on_entry_focus_out` by 80ms (canceling pending close if another `GtkEntry` receives `focus-in-event`), add `activate` (Enter) handlers to advance focus / submit login, allow tapping blank Settings background to clear focus & dismiss OSK, set explicit max width on `status_label` so long error text never pushes inputs into the bottom 520px OSK zone, prevent `SettingsAction::SetLang` from clobbering unsaved `entry_server` input, and fix the `kb` `org.freedesktop.DBus.Error.ServiceUnknown` log spam using clean `APP_ID` / proper Kindle keyboard invocation.
   - **Targets**: `src/ui/{mod,settings_view,eink}.rs`, `src/ffi/{gtk,eink}.rs`
   - **Acceptance Criteria**: Switching focus between Email -> Password -> Server never flickers/closes OSK; switching language preserves unsaved server field text; `kb` syslog shows zero `ServiceUnknown` errors on keyboard open.

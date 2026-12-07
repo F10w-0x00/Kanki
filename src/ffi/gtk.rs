@@ -213,9 +213,12 @@ extern "C" {
     pub fn gtk_drawing_area_new() -> *mut GtkWidget;
 
     // Native Widgets for Minimalist Settings / Login / Modals
+    pub fn gtk_event_box_new() -> *mut GtkWidget;
+    pub fn gtk_event_box_set_visible_window(event_box: *mut GtkWidget, visible_window: gboolean);
     pub fn gtk_label_new(str_: *const c_char) -> *mut GtkWidget;
     pub fn gtk_label_set_text(label: *mut GtkWidget, str_: *const c_char);
     pub fn gtk_label_set_line_wrap(label: *mut GtkWidget, wrap: gboolean);
+    pub fn gtk_label_set_max_width_chars(label: *mut GtkWidget, n_chars: c_int);
     pub fn gtk_misc_set_alignment(misc: *mut GtkWidget, xalign: f32, yalign: f32);
 
     pub fn gtk_entry_new() -> *mut GtkWidget;

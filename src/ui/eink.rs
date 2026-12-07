@@ -12,11 +12,14 @@ use std::thread;
 use crate::ffi::eink::{
     send_mxcfb_update, UPDATE_MODE_FULL, UPDATE_MODE_PARTIAL, WAVEFORM_MODE_GC16,
 };
-use crate::logic::{parse_lipc_lifecycle_event, DeviceLifecycleEvent};
+use crate::logic::{
+    format_kindle_keyboard_open_arg, parse_lipc_lifecycle_event, DeviceLifecycleEvent,
+};
 use crate::posix::spawn_detached_quiet;
 
 pub const APP_ID: &str = "com.kanki.app";
 static MXCFB_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
+static KEYBOARD_OPEN: AtomicBool = AtomicBool::new(false);
 
 pub struct LipcWatcher {
     children: Vec<Child>,
@@ -100,17 +103,22 @@ pub fn open_keyboard() {
     if !Path::new("/usr/bin/lipc-set-prop").exists() {
         return;
     }
-    println!("[EINK] Opening Kindle virtual keyboard via LIPC...");
-    let arg = format!("{}:abc:1", APP_ID);
+    KEYBOARD_OPEN.store(true, Ordering::SeqCst);
+    let arg = format_kindle_keyboard_open_arg(APP_ID);
+    println!("[EINK] Opening Kindle virtual keyboard via LIPC ({})...", arg);
     if let Err(e) = spawn_detached_quiet(
         "/usr/bin/lipc-set-prop",
         &["-s", "com.lab126.keyboard", "open", &arg],
     ) {
+        KEYBOARD_OPEN.store(false, Ordering::SeqCst);
         eprintln!("[EINK] Warning: failed to open virtual keyboard: {}", e);
     }
 }
 
 pub fn close_keyboard() {
+    if !KEYBOARD_OPEN.swap(false, Ordering::SeqCst) {
+        return;
+    }
     if !Path::new("/usr/bin/lipc-set-prop").exists() {
         return;
     }
