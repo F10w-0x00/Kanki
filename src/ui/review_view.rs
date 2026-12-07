@@ -158,6 +158,7 @@ impl ReviewView {
             webkit_get_cache_model()
         );
         let webview = webkit_web_view_new();
+        gtk_widget_set_size_request(webview, SCREEN_W, SCREEN_H - TOP_BAR_H - BOTTOM_BAR_H);
         let settings = webkit_web_view_get_settings(webview);
         if !settings.is_null() {
             const DISABLE_PROPS: &[&str] = &[

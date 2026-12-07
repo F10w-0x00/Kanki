@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 5 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 6 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **23** | **23 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **24** | **24 / 39** |
 
 ---
 
@@ -166,7 +166,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ffi/eink.rs`, `src/ui/eink.rs`, `src/config.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit test verifies `refresh_interval_cards` config parsing (`0` = manual only, default `20`) and N-card trigger cadence; on-device test confirms full GC16 flash fires cleanly every 20 cards without `eips` log noise or fork overhead.
 
-- [ ] **P1-2: Eliminate 4-frame deck entry & Bury/Suspend blank-flash artifacts**
+- [x] **P1-2: Eliminate 4-frame deck entry & Bury/Suspend blank-flash artifacts**
   - **Scope**: Call `CardEngine.resetForExit()` on `BackToDecks` so stale cards from a prior deck never flash on next entry. Defer switching `GtkNotebook` to `PAGE_REVIEW` (or keep initial card reveal atomic) until `RENDER_DONE` completes. Clear `needs_clean_refresh` when `enter_deck()` returns `DeckFinished`. For `Bury`/`Suspend`, skip `run_choice_dialog`'s unconditional 450ms refresh and instead set `needs_clean_refresh = true` so GC16 fires *after* the next card's `RENDER_DONE`.
   - **Targets**: `src/ui/mod.rs`, `views/card.js`
   - **Acceptance Criteria**: Manual/logged trace confirms `BackToDecks` clears WebView, `SelectDeck` emits a single post-render refresh, `DeckFinished` leaves `needs_clean_refresh == false`, and `Bury`/`Suspend` never flash a blank screen.

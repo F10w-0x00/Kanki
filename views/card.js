@@ -964,6 +964,7 @@
             prefetchedCardId = 0;
             activeCardCss = '';
             prefetchedCardCss = '';
+            applyNoteCss('');
             activeFrontRaw = '';
             activeBackRaw = '';
             prefetchedFrontRaw = '';

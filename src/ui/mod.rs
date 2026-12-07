@@ -92,6 +92,7 @@ struct AppController {
     anki: AnkiService,
     user_font_css: String,
     needs_clean_refresh: bool,
+    pending_review_page_switch: bool,
     auto_refresh: AutoRefreshCounter,
     pending_refresh_timer: Option<guint>,
     settings_return_page: i32,
@@ -270,6 +271,7 @@ pub fn run_application() {
                 anki,
                 user_font_css,
                 needs_clean_refresh: false,
+                pending_review_page_switch: false,
                 auto_refresh: AutoRefreshCounter::default(),
                 pending_refresh_timer: None,
                 settings_return_page: PAGE_DECKS,
@@ -443,6 +445,8 @@ fn show_review_notice(msg: &str, auto_clear_ms: u32) {
 fn apply_advance_result(res: AdvanceResult) {
     let post = with_app(|app| {
         clear_review_notice_in(app);
+        let already_in_review =
+            unsafe { gtk_notebook_get_current_page(app.notebook) == PAGE_REVIEW };
         match res {
             AdvanceResult::PrefetchHit {
                 shown_card_id,
@@ -474,12 +478,15 @@ fn apply_advance_result(res: AdvanceResult) {
                 })
                 .to_string();
                 let payload = js_safe_json(&raw_payload);
+                let defer_switch = !already_in_review;
+                app.pending_review_page_switch = defer_switch;
                 (
                     app.notebook,
                     format!(
                         "if(window.CardEngine){{window.CardEngine.swapToPrefetched({});}}",
                         payload
                     ),
+                    defer_switch,
                 )
             }
             AdvanceResult::RenderImmediate {
@@ -511,12 +518,15 @@ fn apply_advance_result(res: AdvanceResult) {
                 })
                 .to_string();
                 let payload = js_safe_json(&raw_payload);
+                let defer_switch = !already_in_review;
+                app.pending_review_page_switch = defer_switch;
                 (
                     app.notebook,
                     format!(
                         "if(window.CardEngine){{window.CardEngine.renderImmediate({});}}",
                         payload
                     ),
+                    defer_switch,
                 )
             }
             AdvanceResult::DeckFinished {
@@ -535,6 +545,7 @@ fn apply_advance_result(res: AdvanceResult) {
                 app.review_view.active_card_id = None;
                 app.review_view.prefetched_card_id = None;
                 app.review_view.has_buried_in_deck = has_buried;
+                app.pending_review_page_switch = false;
 
                 unsafe {
                     app.review_view.timer.hide();
@@ -564,15 +575,21 @@ fn apply_advance_result(res: AdvanceResult) {
                         "if(window.CardEngine){{window.CardEngine.showFinished({});}}",
                         msg_json
                     ),
+                    false,
                 )
             }
         }
     });
 
-    if let Some((notebook, script)) = post {
+    if let Some((notebook, script, defer_switch)) = post {
         // Release APP RefCell borrow BEFORE switching notebook pages to avoid re-entrant borrow conflicts.
-        unsafe { gtk_notebook_set_current_page(notebook, PAGE_REVIEW) };
-        run_card_js(&script);
+        if defer_switch {
+            println!("[EINK] Deferring PAGE_REVIEW switch until RENDER_DONE completes.");
+            run_card_js(&script);
+        } else {
+            unsafe { gtk_notebook_set_current_page(notebook, PAGE_REVIEW) };
+            run_card_js(&script);
+        }
     }
 }
 
@@ -647,8 +664,17 @@ fn handle_deck_action(action: DeckAction) {
                     return Err(app.config.language.banner_db_not_open().to_string());
                 }
                 app.debouncer.record_transition();
-                app.needs_clean_refresh = true;
-                app.anki.enter_deck(did)
+                let res = app.anki.enter_deck(did);
+                match &res {
+                    Ok(AdvanceResult::DeckFinished { .. }) | Err(_) => {
+                        app.needs_clean_refresh = false;
+                        app.pending_review_page_switch = false;
+                    }
+                    Ok(_) => {
+                        app.needs_clean_refresh = true;
+                    }
+                }
+                res
             });
 
             match result {
@@ -675,8 +701,21 @@ fn handle_deck_action(action: DeckAction) {
                             };
                             if picked == RESP_UNBURY {
                                 match with_app(|app| app.anki.unbury_current_deck()) {
-                                    Some(Ok(adv)) => apply_advance_result(adv),
-                                    Some(Err(e)) => show_deck_banner(&e, Some(4000)),
+                                    Some(Ok(adv)) => {
+                                        let is_finished =
+                                            matches!(adv, AdvanceResult::DeckFinished { .. });
+                                        if !is_finished {
+                                            with_app(|app| app.needs_clean_refresh = true);
+                                        }
+                                        apply_advance_result(adv);
+                                        if is_finished {
+                                            schedule_clean_refresh(450);
+                                        }
+                                    }
+                                    Some(Err(e)) => {
+                                        schedule_clean_refresh(450);
+                                        show_deck_banner(&e, Some(4000));
+                                    }
                                     None => {}
                                 }
                             } else {
@@ -709,6 +748,8 @@ fn handle_review_action(action: ReviewAction) {
         ReviewAction::BackToDecks => {
             let back_info = with_app(|app| {
                 app.debouncer.record_transition();
+                app.needs_clean_refresh = false;
+                app.pending_review_page_switch = false;
                 clear_review_notice_in(app);
                 app.review_view.active_card_id = None;
                 app.review_view.prefetched_card_id = None;
@@ -856,26 +897,56 @@ fn handle_review_action(action: ReviewAction) {
                 };
                 match choice {
                     RESP_BURY => match with_app(|app| app.anki.bury_current()) {
-                        Some(Ok(adv)) => apply_advance_result(adv),
+                        Some(Ok(adv)) => {
+                            let is_finished = matches!(adv, AdvanceResult::DeckFinished { .. });
+                            if !is_finished {
+                                with_app(|app| app.needs_clean_refresh = true);
+                            }
+                            apply_advance_result(adv);
+                            if is_finished {
+                                schedule_clean_refresh(450);
+                            }
+                        }
                         Some(Err(e)) => {
                             eprintln!("[ANKI] bury_current error: {}", e);
                             with_app(|app| app.anki.resume_card_timer());
+                            schedule_clean_refresh(450);
                         }
                         None => {}
                     },
                     RESP_SUSPEND => match with_app(|app| app.anki.suspend_current()) {
-                        Some(Ok(adv)) => apply_advance_result(adv),
+                        Some(Ok(adv)) => {
+                            let is_finished = matches!(adv, AdvanceResult::DeckFinished { .. });
+                            if !is_finished {
+                                with_app(|app| app.needs_clean_refresh = true);
+                            }
+                            apply_advance_result(adv);
+                            if is_finished {
+                                schedule_clean_refresh(450);
+                            }
+                        }
                         Some(Err(e)) => {
                             eprintln!("[ANKI] suspend_current error: {}", e);
                             with_app(|app| app.anki.resume_card_timer());
+                            schedule_clean_refresh(450);
                         }
                         None => {}
                     },
                     RESP_UNBURY => match with_app(|app| app.anki.unbury_current_deck()) {
-                        Some(Ok(adv)) => apply_advance_result(adv),
+                        Some(Ok(adv)) => {
+                            let is_finished = matches!(adv, AdvanceResult::DeckFinished { .. });
+                            if !is_finished {
+                                with_app(|app| app.needs_clean_refresh = true);
+                            }
+                            apply_advance_result(adv);
+                            if is_finished {
+                                schedule_clean_refresh(450);
+                            }
+                        }
                         Some(Err(e)) => {
                             eprintln!("[ANKI] unbury_current_deck error: {}", e);
                             with_app(|app| app.anki.resume_card_timer());
+                            schedule_clean_refresh(450);
                         }
                         None => {}
                     },
@@ -898,6 +969,7 @@ fn handle_review_action(action: ReviewAction) {
 
 fn open_settings_page(return_page: i32, custom_status: Option<&str>) {
     let widgets = with_app(|app| {
+        app.pending_review_page_switch = false;
         app.settings_return_page = return_page;
         unsafe {
             app.settings_view.sync_from_config(&app.config, custom_status);
@@ -1221,8 +1293,13 @@ unsafe fn run_choice_dialog(
     });
     gtk_widget_destroy(dialog);
 
-    // Wipe modal dialog frame ghosting cleanly after Xorg finishes repainting underlying view
-    if response != RESP_REFRESH {
+    // Wipe modal dialog frame ghosting cleanly after Xorg finishes repainting underlying view.
+    // Skip for RESP_REFRESH (handled explicitly) and card-advancing actions (RESP_BURY/SUSPEND/UNBURY),
+    // which defer the single GC16 refresh until the replacement card completes RENDER_DONE.
+    if !matches!(
+        response,
+        RESP_REFRESH | RESP_BURY | RESP_SUSPEND | RESP_UNBURY
+    ) {
         schedule_clean_refresh(450);
     }
     response
@@ -1784,23 +1861,36 @@ unsafe extern "C" fn on_card_title_notify(
                 }
                 let p = v["page"].as_u64().unwrap_or(1) as u32;
                 let t = v["total"].as_u64().unwrap_or(1) as u32;
-                let trigger_clean = with_app(|app| {
+                let post = with_app(|app| {
                     if app.review_view.page_cur != p || app.review_view.page_total != t {
                         app.review_view.page_cur = p;
                         app.review_view.page_total = t;
                         gtk_widget_queue_draw(app.review_view.top_area);
                     }
-                    if action == "RENDER_DONE" && app.needs_clean_refresh {
+                    let switch_notebook = if action == "RENDER_DONE" && app.pending_review_page_switch
+                    {
+                        app.pending_review_page_switch = false;
+                        Some(app.notebook)
+                    } else {
+                        None
+                    };
+                    let trigger_clean = if action == "RENDER_DONE" && app.needs_clean_refresh {
                         app.needs_clean_refresh = false;
                         true
                     } else {
                         false
-                    }
-                })
-                .unwrap_or(false);
+                    };
+                    (switch_notebook, trigger_clean)
+                });
 
-                if trigger_clean {
-                    schedule_clean_refresh(450);
+                if let Some((switch_notebook, trigger_clean)) = post {
+                    if let Some(notebook) = switch_notebook {
+                        println!("[EINK] Switching to PAGE_REVIEW atomically on RENDER_DONE.");
+                        gtk_notebook_set_current_page(notebook, PAGE_REVIEW);
+                    }
+                    if trigger_clean {
+                        schedule_clean_refresh(450);
+                    }
                 }
             }
         }
@@ -1903,12 +1993,19 @@ unsafe extern "C" fn on_settings_top_release(
         if let Some((window, notebook, ret, refresh_adv)) = nav {
             gtk_window_set_focus(window, ptr::null_mut());
             if let Some(adv) = refresh_adv {
+                let is_finished = matches!(adv, AdvanceResult::DeckFinished { .. });
+                if !is_finished {
+                    with_app(|app| app.needs_clean_refresh = true);
+                }
                 apply_advance_result(adv);
+                if is_finished {
+                    schedule_clean_refresh(450);
+                }
             } else {
                 gtk_notebook_set_current_page(notebook, ret);
+                schedule_clean_refresh(450);
             }
         }
-        schedule_clean_refresh(450);
     }
     TRUE
 }
@@ -2172,6 +2269,7 @@ unsafe extern "C" fn on_login_done_idle(_data: gpointer) -> gboolean {
                             app.settings_view.sync_from_config(&app.config, Some(msg));
                             Some((app.notebook, false, Some(msg)))
                         } else {
+                            app.pending_review_page_switch = false;
                             app.review_view.timer.hide();
                             let msg = app.config.language.msg_login_success();
                             app.settings_view.sync_from_config(&app.config, Some(msg));
