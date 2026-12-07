@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 4 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 5 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **9** | **9 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **10** | **10 / 39** |
 
 ---
 
@@ -132,7 +132,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ffi/gtk.rs`, `src/ui/mod.rs`, `src/ui/review_view.rs`, `src/logic/mod.rs`
   - **Acceptance Criteria**: Pure-Rust unit tests verify rapid press sequences (`< 300ms` after flip/rate) are rejected and `GDK_2BUTTON_PRESS`/non-primary buttons are ignored; normal taps `>= 300ms` pass immediately.
 
-- [ ] **P0-8: Cap SQLite page cache to 4 MiB (`PRAGMA cache_size = -4096`)**
+- [x] **P0-8: Cap SQLite page cache to 4 MiB (`PRAGMA cache_size = -4096`)**
   - **Scope**: Immediately after every `CollectionBuilder::build()` (`src/anki/mod.rs:140` and `src/anki/sync.rs:283`), apply `col.storage.db().pragma_update(None, "cache_size", -4096)` (4 MiB instead of `rslib`'s desktop 40 MiB `-40 * 1024`). Verify query latency remains snappy on KPW3.
   - **Targets**: `src/anki/mod.rs`, `src/anki/sync.rs`
   - **Acceptance Criteria**: Unit test queries `PRAGMA cache_size` on an opened `AnkiService` collection and asserts `-4096`; on-device KPW3 check confirms reduced RSS headroom.

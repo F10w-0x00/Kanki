@@ -17,13 +17,17 @@ use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryOrSuspendM
 use serde::{Deserialize, Serialize};
 
 pub const SQLITE_BUSY_TIMEOUT_MS: u64 = 3000;
+/// Cap SQLite's per-connection page cache to 4 MiB (`-4096` KiB) instead of desktop rslib's
+/// 40 MiB (`-40 * 1024`) so Kanki stays comfortably inside KPW3's 512 MB co-resident RAM budget.
+pub const SQLITE_CACHE_SIZE_KIB: i64 = -4096;
 
-/// Apply Kanki's SQLite durability pragmas immediately after opening a collection.
+/// Apply Kanki's SQLite durability and embedded-memory pragmas immediately after opening a collection.
 pub(crate) fn configure_sqlite_pragmas(col: &Collection) -> Result<(), String> {
-    col.storage
-        .db()
-        .busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))
+    let db = col.storage.db();
+    db.busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))
         .map_err(|e| format!("Failed to set SQLite busy_timeout: {:?}", e))?;
+    db.pragma_update(None, "cache_size", SQLITE_CACHE_SIZE_KIB)
+        .map_err(|e| format!("Failed to set SQLite cache_size: {:?}", e))?;
     Ok(())
 }
 
@@ -928,5 +932,38 @@ mod tests {
             ),
             "expected valid AdvanceResult after retry"
         );
+    }
+
+    #[test]
+    fn sqlite_cache_size_is_capped_to_4_mib() {
+        // 1. In-memory collection
+        let mut mem_svc = AnkiService::new();
+        mem_svc.open_in_memory().unwrap();
+        let mem_cache: i64 = mem_svc
+            .collection_mut()
+            .unwrap()
+            .storage
+            .db()
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mem_cache, -4096);
+
+        // 2. File-backed collection (same path as Kindle production & sync worker)
+        let (dir, _col_path, mut svc, _deck_id) = setup_file_backed_service("cache_cap");
+        let (cache_size, busy_timeout): (i64, i64) = {
+            let db = svc.collection_mut().unwrap().storage.db();
+            let cs: i64 = db
+                .pragma_query_value(None, "cache_size", |row| row.get(0))
+                .unwrap();
+            let bt: i64 = db
+                .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap();
+            (cs, bt)
+        };
+        assert_eq!(cache_size, -4096);
+        assert_eq!(busy_timeout, SQLITE_BUSY_TIMEOUT_MS as i64);
+
+        svc.close_collection();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
