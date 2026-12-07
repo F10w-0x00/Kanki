@@ -494,9 +494,15 @@ fn handle_review_action(action: ReviewAction) {
     match action {
         ReviewAction::None => {}
         ReviewAction::BackToDecks => {
-            with_app(|app| {
+            let cp_err = with_app(|app| {
                 unsafe { app.review_view.timer.hide() };
-                let _ = app.anki.wal_checkpoint();
+                let cp_err = match app.anki.wal_checkpoint() {
+                    Ok(()) => None,
+                    Err(e) => {
+                        eprintln!("[ANKI] ERROR WAL checkpoint on BackToDecks: {}", e);
+                        Some(e)
+                    }
+                };
                 if let Ok(data) = app.anki.get_deck_list_data() {
                     app.deck_view
                         .state
@@ -506,7 +512,12 @@ fn handle_review_action(action: ReviewAction) {
                     app.deck_view.queue_redraw_all();
                     gtk_notebook_set_current_page(app.notebook, PAGE_DECKS);
                 }
-            });
+                cp_err
+            })
+            .flatten();
+            if let Some(err) = cp_err {
+                show_deck_banner(&err, Some(5000));
+            }
             schedule_clean_refresh(450);
         }
         ReviewAction::FlipCard => {

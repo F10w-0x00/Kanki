@@ -11,6 +11,7 @@ use anki::error::{AnkiError, NetworkErrorKind, SyncErrorKind};
 use anki::sync::collection::normal::SyncActionRequired;
 use anki::sync::login::SyncAuth;
 
+use crate::anki::{checkpoint_collection_wal, configure_sqlite_pragmas};
 use crate::i18n::UiLang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +288,11 @@ fn run_sync_blocking(
             return SyncOutcome::Error(lang.err_open_db().to_string());
         }
     };
+    if let Err(e) = configure_sqlite_pragmas(&col) {
+        eprintln!("[SYNC] ERROR configure SQLite pragmas: {}", e);
+        let _ = col.close(None);
+        return SyncOutcome::Error(lang.err_open_db().to_string());
+    }
 
     match mode {
         SyncMode::Normal => {
@@ -295,14 +301,23 @@ fn run_sync_blocking(
                 endpoint_label
             );
             let res = rt.block_on(async { col.normal_sync(auth, client).await });
-            let _ = col
-                .storage
-                .db()
-                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-            let _ = col.close(None);
+            let checkpoint_res = checkpoint_collection_wal(&col);
+            if let Err(ref e) = checkpoint_res {
+                eprintln!("[SYNC] ERROR WAL checkpoint after normal_sync: {}", e);
+            }
+            if let Err(e) = col.close(None) {
+                eprintln!("[SYNC] ERROR closing collection after normal_sync: {:?}", e);
+            }
 
             match res {
                 Ok(out) => {
+                    if let Err(cp_err) = checkpoint_res {
+                        return SyncOutcome::Error(format!(
+                            "{}: {}",
+                            lang.action_sync_failed(),
+                            cp_err
+                        ));
+                    }
                     println!(
                         "[SYNC] normal_sync done: required={:?} host_num={} new_endpoint={:?}",
                         out.required, out.host_number, out.new_endpoint

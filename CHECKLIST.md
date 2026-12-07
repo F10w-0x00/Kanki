@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 0 | Pending |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 1 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **5** | **5 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **6** | **6 / 39** |
 
 ---
 
@@ -97,7 +97,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
 
 ## Tier P0: Critical Correctness, Data Integrity & Memory/Crash Fixes
 
-- [ ] **P0-1: Guarantee SQLite WAL durability on `fuse.fsp` + `vfat` (verified checkpoint-after-rating & `busy_timeout`)**
+- [x] **P0-1: Guarantee SQLite WAL durability on `fuse.fsp` + `vfat` (verified checkpoint-after-rating & `busy_timeout`)**
   - **Scope**: Replace `execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")` in `src/anki/mod.rs:425-434` with row-inspecting query checking `(busy, log, checkpointed)` (`busy == 0 && checkpointed == log`), returning `Err` on partial/busy checkpoint. Set `PRAGMA busy_timeout = 3000;` on open. Run verified WAL checkpoint after every `rate_card()`, `undo()`, `bury_current()`, and `suspend_current()` (plus `BackToDecks` and `close_collection()`), logging/surfacing any checkpoint or close failure instead of discarding with `let _ = ...`.
   - **Targets**: `src/anki/mod.rs`, `src/anki/sync.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit/integration test using a file-backed SQLite DB verifies `collection.anki2-wal` is 0 bytes (or absent) immediately after `rate_card()`, `undo()`, `bury_current()`, and `suspend_current()`, and tests that a locked reader triggers an explicit `Err` from `wal_checkpoint()`.

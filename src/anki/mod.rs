@@ -5,7 +5,7 @@
 pub mod sync;
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anki::card::{CardId, CardQueueNumber};
 use anki::collection::{Collection, CollectionBuilder};
@@ -15,6 +15,48 @@ use anki::scheduler::states::SchedulingStates;
 use anki::timestamp::{TimestampMillis, TimestampSecs};
 use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryOrSuspendMode;
 use serde::{Deserialize, Serialize};
+
+pub const SQLITE_BUSY_TIMEOUT_MS: u64 = 3000;
+
+/// Apply Kanki's SQLite durability pragmas immediately after opening a collection.
+pub(crate) fn configure_sqlite_pragmas(col: &Collection) -> Result<(), String> {
+    col.storage
+        .db()
+        .busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))
+        .map_err(|e| format!("Failed to set SQLite busy_timeout: {:?}", e))?;
+    Ok(())
+}
+
+/// Validate the `(busy, log, checkpointed)` row returned by `PRAGMA wal_checkpoint(TRUNCATE)`.
+/// Non-WAL databases (e.g. `:memory:`) return `(0, -1, -1)`, which also satisfies `busy == 0 && checkpointed == log`.
+pub(crate) fn validate_wal_checkpoint_result(
+    busy: i64,
+    log: i64,
+    checkpointed: i64,
+) -> Result<(), String> {
+    if busy != 0 || checkpointed != log {
+        return Err(format!(
+            "WAL checkpoint incomplete (busy={}, log={}, checkpointed={})",
+            busy, log, checkpointed
+        ));
+    }
+    Ok(())
+}
+
+/// Run a verified `PRAGMA wal_checkpoint(TRUNCATE)` so every committed frame is flushed
+/// out of `-wal` and truncated on Kindle's `fuse.fsp -> vfat` userstore.
+pub(crate) fn checkpoint_collection_wal(col: &Collection) -> Result<(), String> {
+    let db = col.storage.db();
+    if !db.is_autocommit() {
+        return Err("WAL checkpoint blocked: active SQLite transaction".to_string());
+    }
+    let (busy, log, checkpointed): (i64, i64, i64) = db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(|e| format!("WAL checkpoint query failed: {:?}", e))?;
+    validate_wal_checkpoint_result(busy, log, checkpointed)
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DeckItem {
@@ -140,6 +182,7 @@ impl AnkiService {
         let col = builder
             .build()
             .map_err(|e| format!("Failed to open collection {:?}: {:?}", col_path, e))?;
+        configure_sqlite_pragmas(&col)?;
         self.col = Some(col);
         self.col_path = col_path.to_path_buf();
         self.media_dir = media_folder.to_path_buf();
@@ -160,9 +203,13 @@ impl AnkiService {
     }
 
     pub fn close_collection(&mut self) {
-        let _ = self.wal_checkpoint();
+        if let Err(e) = self.wal_checkpoint() {
+            eprintln!("[ANKI] ERROR WAL checkpoint before close: {}", e);
+        }
         if let Some(col) = self.col.take() {
-            let _ = col.close(None);
+            if let Err(e) = col.close(None) {
+                eprintln!("[ANKI] ERROR closing collection: {:?}", e);
+            }
         }
         self.clear_active_card();
     }
@@ -172,6 +219,7 @@ impl AnkiService {
         let col = CollectionBuilder::default()
             .build()
             .map_err(|e| format!("In-memory collection build failed: {:?}", e))?;
+        configure_sqlite_pragmas(&col)?;
         self.col = Some(col);
         self.clear_active_card();
         Ok(())
@@ -303,7 +351,9 @@ impl AnkiService {
             rating_label(rating)
         );
 
-        self.advance_after_mutation(prefetched_cid)
+        let adv = self.advance_after_mutation(prefetched_cid)?;
+        self.wal_checkpoint()?;
+        Ok(adv)
     }
 
     pub fn undo(&mut self) -> Result<AdvanceResult, String> {
@@ -315,7 +365,9 @@ impl AnkiService {
         self.clear_active_card();
         println!("[ANKI] Undo succeeded.");
         // Undo always invalidates any prefetched slot -> force RenderImmediate
-        self.advance_after_mutation(None)
+        let adv = self.advance_after_mutation(None)?;
+        self.wal_checkpoint()?;
+        Ok(adv)
     }
 
     pub fn bury_current(&mut self) -> Result<AdvanceResult, String> {
@@ -327,7 +379,9 @@ impl AnkiService {
         }
         self.clear_active_card();
         println!("[ANKI] Buried card {}", cid.0);
-        self.advance_after_mutation(None)
+        let adv = self.advance_after_mutation(None)?;
+        self.wal_checkpoint()?;
+        Ok(adv)
     }
 
     pub fn suspend_current(&mut self) -> Result<AdvanceResult, String> {
@@ -339,7 +393,9 @@ impl AnkiService {
         }
         self.clear_active_card();
         println!("[ANKI] Suspended card {}", cid.0);
-        self.advance_after_mutation(None)
+        let adv = self.advance_after_mutation(None)?;
+        self.wal_checkpoint()?;
+        Ok(adv)
     }
 
     /// Force an immediate re-render of the head of the current queue (self-healing PREFETCH_MISS).
@@ -423,12 +479,8 @@ impl AnkiService {
     }
 
     pub fn wal_checkpoint(&mut self) -> Result<(), String> {
-        if let Some(col) = self.col.as_mut() {
-            col.storage
-                .db()
-                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-                .map_err(|e| format!("WAL checkpoint failed: {:?}", e))?;
-            println!("[ANKI] WAL checkpoint completed.");
+        if let Some(col) = self.col.as_ref() {
+            checkpoint_collection_wal(col)?;
         }
         Ok(())
     }
@@ -652,5 +704,140 @@ mod tests {
     fn bidi_isolate_stripping_removes_anki_invisible_chars() {
         assert_eq!(strip_invisible_bidi("\u{2068}4d\u{2069}"), "4d");
         assert_eq!(short_deck_name("理科::M1 高等数学"), "M1 高等数学");
+    }
+
+    fn wal_file_len(col_path: &Path) -> u64 {
+        let mut os = col_path.as_os_str().to_os_string();
+        os.push("-wal");
+        let wal_path = PathBuf::from(os);
+        std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0)
+    }
+
+    fn setup_file_backed_service(tag: &str) -> (PathBuf, PathBuf, AnkiService, i64) {
+        let dir = std::env::temp_dir().join(format!("kanki_{}_{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let col_path = dir.join("collection.anki2");
+        let media_dir = dir.join("collection.media");
+        let media_db = dir.join("collection.media.db2");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        let mut svc = AnkiService::new();
+        svc.open_collection(&col_path, &media_dir, &media_db)
+            .expect("open file-backed collection");
+
+        let deck_id = {
+            let col = svc.collection_mut().unwrap();
+            let deck = col.get_or_create_normal_deck("WalTest").unwrap();
+            let nts = col.get_all_notetypes().unwrap();
+            let basic = nts
+                .iter()
+                .find(|nt| {
+                    matches!(nt.config.kind(), anki::notetype::NotetypeKind::Normal)
+                        && nt.fields.len() >= 2
+                })
+                .cloned()
+                .expect("basic notetype");
+            for i in 1..=4 {
+                let mut note = basic.new_note();
+                note.set_field(0, format!("WAL Q{}", i)).unwrap();
+                note.set_field(1, format!("WAL A{}", i)).unwrap();
+                col.add_note(&mut note, deck.id).unwrap();
+            }
+            deck.id.0
+        };
+        svc.wal_checkpoint().expect("initial checkpoint");
+        (dir, col_path, svc, deck_id)
+    }
+
+    #[test]
+    fn wal_checkpoint_truncates_wal_after_every_review_mutation() {
+        let (dir, col_path, mut svc, deck_id) = setup_file_backed_service("wal_mutations");
+        let c1 = match svc.enter_deck(deck_id).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected RenderImmediate, got {:?}", other),
+        };
+
+        // 1. rate_card() must leave WAL truncated to 0 bytes
+        let _ = svc.rate_card(c1, Rating::Easy, None).unwrap();
+        assert_eq!(wal_file_len(&col_path), 0, "WAL must be 0 bytes after rate_card");
+
+        // 2. undo() must leave WAL truncated to 0 bytes
+        let _ = svc.undo().unwrap();
+        assert_eq!(wal_file_len(&col_path), 0, "WAL must be 0 bytes after undo");
+
+        // 3. bury_current() must leave WAL truncated to 0 bytes
+        let _ = svc.bury_current().unwrap();
+        assert_eq!(wal_file_len(&col_path), 0, "WAL must be 0 bytes after bury_current");
+
+        // 4. suspend_current() must leave WAL truncated to 0 bytes
+        let _ = svc.suspend_current().unwrap();
+        assert_eq!(
+            wal_file_len(&col_path),
+            0,
+            "WAL must be 0 bytes after suspend_current"
+        );
+
+        svc.close_collection();
+        assert_eq!(wal_file_len(&col_path), 0, "WAL must be 0 bytes after close");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wal_checkpoint_fails_on_active_transaction_and_locked_reader() {
+        assert!(validate_wal_checkpoint_result(0, 0, 0).is_ok());
+        assert!(validate_wal_checkpoint_result(0, -1, -1).is_ok());
+        assert!(validate_wal_checkpoint_result(0, 5, 5).is_ok());
+        assert!(validate_wal_checkpoint_result(1, 5, 5).is_err());
+        assert!(validate_wal_checkpoint_result(0, 5, 3).is_err());
+
+        let (dir, col_path, mut svc, _deck_id) = setup_file_backed_service("wal_locked");
+
+        // 1. Explicit active transaction must fail checkpoint immediately
+        {
+            let col = svc.collection_mut().unwrap();
+            col.storage.db().execute_batch("BEGIN IMMEDIATE;").unwrap();
+        }
+        assert!(
+            svc.wal_checkpoint().is_err(),
+            "wal_checkpoint must reject active SQLite transaction"
+        );
+        {
+            let col = svc.collection_mut().unwrap();
+            col.storage.db().execute_batch("ROLLBACK;").unwrap();
+        }
+        assert!(svc.wal_checkpoint().is_ok());
+
+        // 2. Active reader holding a WAL read-mark while dirty frames exist must trigger Err
+        {
+            let col = svc.collection_mut().unwrap();
+            col.storage
+                .db()
+                .busy_timeout(Duration::from_millis(50))
+                .unwrap();
+            let mut stmt = col.storage.db().prepare("SELECT id FROM cards").unwrap();
+            let mut rows = stmt.query([]).unwrap();
+            assert!(rows.next().unwrap().is_some());
+
+            // Write a dirty WAL frame while `rows` still holds the earlier read snapshot
+            col.storage
+                .db()
+                .execute_batch("UPDATE col SET mod = mod + 1;")
+                .unwrap();
+            assert!(
+                checkpoint_collection_wal(col).is_err(),
+                "wal_checkpoint must return Err when a live reader blocks WAL truncation"
+            );
+            drop(rows);
+            drop(stmt);
+            assert!(
+                checkpoint_collection_wal(col).is_ok(),
+                "wal_checkpoint must succeed after reader releases snapshot"
+            );
+        }
+        assert_eq!(wal_file_len(&col_path), 0);
+
+        svc.close_collection();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
