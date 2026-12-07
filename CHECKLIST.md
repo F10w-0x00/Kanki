@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 1 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 2 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **6** | **6 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **7** | **7 / 39** |
 
 ---
 
@@ -107,7 +107,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/mod.rs`, `src/ui/eink.rs`, `src/anki/mod.rs`, `src/ffi/{gtk,eink}.rs`
   - **Acceptance Criteria**: Host test sends `SIGTERM`/`SIGINT` to a test harness and verifies clean DB close & 0-byte WAL; on-device verification confirms closing magnetic cover or plugging USB logs checkpoint + close and leaves 0-byte `-wal` on `/mnt/us`.
 
-- [ ] **P0-3: Unlink stale `-wal`/`-shm` around `FullDownload` & bypass local DB open when corrupt**
+- [x] **P0-3: Unlink stale `-wal`/`-shm` around `FullDownload` & bypass local DB open when corrupt**
   - **Scope**: In `src/anki/sync.rs`, when executing `SyncMode::FullDownload`: (a) do not require `CollectionBuilder::new(&col_path).build()` to succeed before downloading if local `collection.anki2` is corrupt or missing (download directly to a temp file in `col_path.parent()`, verify `integrity_check` + `update col set ls=mod`, close, unlink any pre-existing `collection.anki2-wal` and `collection.anki2-shm`, then fsync-atomic rename temp file to `collection.anki2`); (b) ensure `FullUpload` also checkpoints and verifies clean close before reading.
   - **Targets**: `src/anki/sync.rs`
   - **Acceptance Criteria**: Unit test places a corrupt `collection.anki2` + non-empty stale `-wal`/`-shm` in a temp dir, runs the `FullDownload` replacement path, and verifies the stale `-wal`/`-shm` are removed and the replacement DB opens cleanly with `quick_check = ok`.

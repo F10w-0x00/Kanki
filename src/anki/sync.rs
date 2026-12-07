@@ -1,7 +1,9 @@
 //! Non-blocking Background Wi-Fi AnkiWeb / Custom-Server Sync Worker (DB-only, 0 media downloads).
 //! Runs strictly on a spawned OS thread with an isolated single-thread tokio runtime so the
 //! GTK2 main loop NEVER freezes during network operations.
-use std::path::PathBuf;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
@@ -9,7 +11,10 @@ use std::time::Duration;
 use anki::collection::CollectionBuilder;
 use anki::error::{AnkiError, NetworkErrorKind, SyncErrorKind};
 use anki::sync::collection::normal::SyncActionRequired;
+use anki::sync::collection::protocol::{EmptyInput, SyncProtocol};
+use anki::sync::http_client::HttpSyncClient;
 use anki::sync::login::SyncAuth;
+use anki::sync::request::IntoSyncRequest;
 
 use crate::anki::{checkpoint_collection_wal, configure_sqlite_pragmas};
 use crate::i18n::UiLang;
@@ -208,6 +213,133 @@ fn run_login_blocking(
     }
 }
 
+pub(crate) fn sqlite_sidecar_path(col_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = col_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+/// Unlink `<col_path>-wal` and `<col_path>-shm` if present (ignoring `NotFound`).
+pub(crate) fn remove_wal_and_shm(col_path: &Path) -> Result<(), String> {
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = sqlite_sidecar_path(col_path, suffix);
+        match fs::remove_file(&sidecar) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "Failed to remove stale SQLite sidecar {:?}: {}",
+                    sidecar, e
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cleanup_temp_collection(tmp_path: &Path) {
+    let _ = fs::remove_file(tmp_path);
+    let _ = remove_wal_and_shm(tmp_path);
+}
+
+/// Verify a downloaded collection payload in a sibling temp file, mark `ls = mod`,
+/// checkpoint & close cleanly, unlink stale target `-wal`/`-shm` sidecars, and
+/// fsync-atomically replace `col_path` (works even when existing `col_path` is corrupt or absent).
+pub fn install_downloaded_collection(col_path: &Path, data: &[u8]) -> Result<(), String> {
+    if let Some(parent) = col_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create collection dir {:?}: {}", parent, e))?;
+        }
+    }
+
+    let tmp_path = sqlite_sidecar_path(col_path, ".download.tmp");
+    cleanup_temp_collection(&tmp_path);
+
+    {
+        let mut file = fs::File::create(&tmp_path)
+            .map_err(|e| format!("Failed to create temp download {:?}: {}", tmp_path, e))?;
+        if let Err(e) = file.write_all(data).and_then(|()| file.sync_all()) {
+            drop(file);
+            cleanup_temp_collection(&tmp_path);
+            return Err(format!(
+                "Failed to write/fsync temp download {:?}: {}",
+                tmp_path, e
+            ));
+        }
+    }
+
+    let verify_res = (|| -> Result<(), String> {
+        let col = CollectionBuilder::new(&tmp_path)
+            .set_check_integrity(true)
+            .build()
+            .map_err(|e| format!("Downloaded collection failed integrity check: {:?}", e))?;
+        configure_sqlite_pragmas(&col)?;
+        col.storage
+            .db()
+            .execute_batch("update col set ls=mod")
+            .map_err(|e| format!("Failed to mark downloaded collection synced: {:?}", e))?;
+        checkpoint_collection_wal(&col)?;
+        col.close(None)
+            .map_err(|e| format!("Failed to close verified temp collection: {:?}", e))?;
+        Ok(())
+    })();
+
+    if let Err(e) = verify_res {
+        cleanup_temp_collection(&tmp_path);
+        return Err(e);
+    }
+
+    if let Err(e) = remove_wal_and_shm(&tmp_path) {
+        cleanup_temp_collection(&tmp_path);
+        return Err(e);
+    }
+
+    if let Err(e) = fs::OpenOptions::new()
+        .write(true)
+        .open(&tmp_path)
+        .and_then(|f| f.sync_all())
+    {
+        cleanup_temp_collection(&tmp_path);
+        return Err(format!(
+            "Failed to fsync verified download {:?}: {}",
+            tmp_path, e
+        ));
+    }
+
+    if let Err(e) = remove_wal_and_shm(col_path) {
+        cleanup_temp_collection(&tmp_path);
+        return Err(e);
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, col_path) {
+        cleanup_temp_collection(&tmp_path);
+        return Err(format!(
+            "Failed to atomically install downloaded collection {:?}: {}",
+            col_path, e
+        ));
+    }
+
+    #[cfg(unix)]
+    if let Some(parent) = col_path.parent() {
+        let dir_path = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(dir) = fs::File::open(dir_path) {
+            if let Err(e) = dir.sync_all() {
+                eprintln!(
+                    "[SYNC] Warning: parent dir fsync failed for {:?}: {}",
+                    dir_path, e
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Spawn background DB-only sync worker (NEVER downloads media!).
 /// Caller MUST close the main-thread Collection before spawning and reopen it upon receiving result.
 pub fn spawn_collection_sync(
@@ -278,6 +410,58 @@ fn run_sync_blocking(
             return SyncOutcome::Error(lang.err_runtime().to_string());
         }
     };
+
+    // FullDownload bypasses opening local `col_path` so even a corrupt or missing local DB
+    // can be recovered from cloud, and stale `-wal`/`-shm` sidecars are unlinked before swap.
+    if mode == SyncMode::FullDownload {
+        println!(
+            "[SYNC] Starting full_download (cloud -> Kindle, corrupt-DB safe, endpoint={})...",
+            endpoint_label
+        );
+        let req = match EmptyInput::default().try_into_sync_request() {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("[SYNC] ERROR building download request: {:?}", e);
+                return SyncOutcome::Error(format!("{}: {}", lang.action_download_failed(), e));
+            }
+        };
+        let server = HttpSyncClient::new(auth, client);
+        let download_res = rt.block_on(async { server.download(req).await });
+        return match download_res {
+            Ok(resp) => match install_downloaded_collection(&col_path, &resp.data) {
+                Ok(()) => {
+                    println!(
+                        "[SYNC] full_download succeeded ({} bytes, endpoint={})",
+                        resp.data.len(),
+                        endpoint_label
+                    );
+                    SyncOutcome::Success {
+                        message: lang.banner_download_done().to_string(),
+                        new_endpoint: None,
+                    }
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[SYNC] ERROR installing full_download (endpoint={}): {}",
+                        endpoint_label, e
+                    );
+                    SyncOutcome::Error(format!("{}: {}", lang.action_download_failed(), e))
+                }
+            },
+            Err(http_err) => {
+                let anki_err = AnkiError::from(http_err);
+                eprintln!(
+                    "[SYNC] ERROR full_download failed (endpoint={}): {:?}",
+                    endpoint_label, anki_err
+                );
+                SyncOutcome::Error(format_sync_error(
+                    lang,
+                    lang.action_download_failed(),
+                    &anki_err,
+                ))
+            }
+        };
+    }
 
     let mut builder = CollectionBuilder::new(&col_path);
     builder.set_media_paths(&media_dir, &media_db);
@@ -353,33 +537,23 @@ fn run_sync_blocking(
             }
         }
         SyncMode::FullDownload => {
-            println!(
-                "[SYNC] Starting full_download (cloud -> Kindle, endpoint={})...",
-                endpoint_label
-            );
-            let res = rt.block_on(async { col.full_download(auth, client).await });
-            match res {
-                Ok(()) => {
-                    println!("[SYNC] full_download succeeded (endpoint={})", endpoint_label);
-                    SyncOutcome::Success {
-                        message: lang.banner_download_done().to_string(),
-                        new_endpoint: None,
-                    }
-                }
-                Err(e) => {
-                    eprintln!(
-                        "[SYNC] ERROR full_download failed (endpoint={}): {:?}",
-                        endpoint_label, e
-                    );
-                    SyncOutcome::Error(format_sync_error(lang, lang.action_download_failed(), &e))
-                }
-            }
+            unreachable!("SyncMode::FullDownload is handled prior to opening local DB")
         }
         SyncMode::FullUpload => {
             println!(
                 "[SYNC] Starting full_upload (Kindle -> cloud, endpoint={})...",
                 endpoint_label
             );
+            if let Err(cp_err) = checkpoint_collection_wal(&col) {
+                eprintln!("[SYNC] ERROR pre-upload WAL checkpoint failed: {}", cp_err);
+                if let Err(close_err) = col.close(None) {
+                    eprintln!(
+                        "[SYNC] ERROR closing collection after checkpoint failure: {:?}",
+                        close_err
+                    );
+                }
+                return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), cp_err));
+            }
             let res = rt.block_on(async { col.full_upload(auth, client).await });
             match res {
                 Ok(()) => {
@@ -449,5 +623,94 @@ mod tests {
             LoginOutcome::Error(msg) => assert!(msg.contains("不能为空")),
             other => panic!("Expected Chinese error, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn full_download_replaces_corrupt_db_and_removes_stale_wal_shm() {
+        let dir = std::env::temp_dir().join(format!("kanki_full_dl_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Build a clean valid SQLite collection and read its bytes as our simulated cloud payload
+        let src_col = dir.join("cloud_source.anki2");
+        {
+            let mut col = CollectionBuilder::new(&src_col).build().unwrap();
+            let deck = col.get_or_create_normal_deck("CloudDeck").unwrap();
+            let nts = col.get_all_notetypes().unwrap();
+            let basic = nts
+                .iter()
+                .find(|nt| {
+                    matches!(nt.config.kind(), anki::notetype::NotetypeKind::Normal)
+                        && nt.fields.len() >= 2
+                })
+                .cloned()
+                .expect("basic notetype");
+            let mut note = basic.new_note();
+            note.set_field(0, "Cloud Front").unwrap();
+            note.set_field(1, "Cloud Back").unwrap();
+            col.add_note(&mut note, deck.id).unwrap();
+            checkpoint_collection_wal(&col).unwrap();
+            col.close(None).unwrap();
+        }
+        let valid_bytes = fs::read(&src_col).unwrap();
+
+        // 2. Plant a corrupt local DB + non-empty stale -wal and -shm sidecars
+        let target_col = dir.join("collection.anki2");
+        let target_wal = sqlite_sidecar_path(&target_col, "-wal");
+        let target_shm = sqlite_sidecar_path(&target_col, "-shm");
+        fs::write(&target_col, b"CORRUPT_LOCAL_SQLITE_BYTES").unwrap();
+        fs::write(&target_wal, b"STALE_WAL_FRAMES_MUST_BE_UNLINKED").unwrap();
+        fs::write(&target_shm, b"STALE_SHM_INDEX_MUST_BE_UNLINKED").unwrap();
+
+        assert!(
+            CollectionBuilder::new(&target_col).build().is_err(),
+            "corrupt local DB must fail normal open"
+        );
+
+        // 3. Install downloaded payload -> must replace corrupt DB and unlink stale -wal/-shm
+        install_downloaded_collection(&target_col, &valid_bytes).unwrap();
+        assert!(!target_wal.exists(), "stale -wal sidecar must be removed");
+        assert!(!target_shm.exists(), "stale -shm sidecar must be removed");
+        assert!(
+            !sqlite_sidecar_path(&target_col, ".download.tmp").exists(),
+            "temp download file must be cleaned up"
+        );
+
+        // 4. Reopen target DB and assert quick_check == "ok" and note survived
+        {
+            let col = CollectionBuilder::new(&target_col).build().unwrap();
+            let qc: String = col
+                .storage
+                .db()
+                .pragma_query_value(None, "quick_check", |row| row.get(0))
+                .unwrap();
+            assert_eq!(qc, "ok");
+            let note_count: i64 = col
+                .storage
+                .db()
+                .query_row("SELECT count(*) FROM notes", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(note_count, 1);
+            col.close(None).unwrap();
+        }
+
+        // 5. Rejecting a corrupt cloud payload must NOT overwrite the valid local DB
+        assert!(install_downloaded_collection(&target_col, b"BROKEN_PAYLOAD").is_err());
+        assert!(
+            !sqlite_sidecar_path(&target_col, ".download.tmp").exists(),
+            "failed temp download must be cleaned up"
+        );
+        {
+            let col = CollectionBuilder::new(&target_col).build().unwrap();
+            let qc: String = col
+                .storage
+                .db()
+                .pragma_query_value(None, "quick_check", |row| row.get(0))
+                .unwrap();
+            assert_eq!(qc, "ok");
+            col.close(None).unwrap();
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
