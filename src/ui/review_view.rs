@@ -12,17 +12,23 @@ use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::*;
 use crate::i18n::UiLang;
-use crate::logic::{classify_card_gesture, CardGesture};
+use crate::logic::{
+    classify_card_gesture, compute_review_counter_start_x, CardGesture,
+};
 use crate::ui::focus_timer::FocusTimerWidget;
 use crate::ui::theme::*;
 
 const TOP_AREA_W: i32 = SCREEN_W - 68; // 1004px left/center + 68px isolated timer slot
 
-// Top bar hitboxes (1004x84) — sized cleanly for both EN ("< Decks"/"Undo") & ZH
-const BTN_BACK: Rect = Rect::new(20.0, 16.0, 134.0, 52.0);
-const BTN_UNDO: Rect = Rect::new(782.0, 16.0, 96.0, 52.0);
-const BTN_MENU: Rect = Rect::new(890.0, 16.0, 94.0, 52.0);
-pub const REVIEW_PAGE_INDICATOR_RECT: Rect = Rect::new(694.0, 0.0, 84.0, TOP_BAR_H as f64);
+// Top bar visual pills (y=14..70, widened 22px separation between Undo and Menu)
+// and full-84px-tall 300 PPI touch hitboxes (~7.1mm vertical target).
+const BTN_BACK: Rect = Rect::new(18.0, 14.0, 138.0, 56.0);
+const BTN_UNDO: Rect = Rect::new(762.0, 14.0, 102.0, 56.0);
+const BTN_MENU: Rect = Rect::new(886.0, 14.0, 100.0, 56.0);
+const HIT_BACK: Rect = Rect::new(0.0, 0.0, 166.0, TOP_BAR_H as f64);
+const HIT_UNDO: Rect = Rect::new(754.0, 0.0, 119.0, TOP_BAR_H as f64);
+const HIT_MENU: Rect = Rect::new(877.0, 0.0, 127.0, TOP_BAR_H as f64);
+pub const REVIEW_PAGE_INDICATOR_RECT: Rect = Rect::new(680.0, 0.0, 76.0, TOP_BAR_H as f64);
 
 // Bottom bar hitboxes (1072x128)
 const BTN_FULL: Rect = Rect::new(28.0, 18.0, 1016.0, 92.0);
@@ -274,7 +280,8 @@ impl ReviewView {
             let (nw, _) = measure_text_px(cr, num_str, 25.0, active);
             total_w += nw as f64;
         }
-        let counter_start_x = (((SCREEN_W as f64) - total_w) / 2.0).clamp(320.0, 660.0 - total_w);
+        let counter_start_x =
+            compute_review_counter_start_x(SCREEN_W as f64, total_w, 310.0, 674.0);
 
         // Deck short name (clamped cleanly to the left of the centered 3-queue counter)
         let deck_max_w = (counter_start_x - 16.0 - 168.0).max(120.0);
@@ -324,7 +331,7 @@ impl ReviewView {
             let p_str = format!("{}/{}", self.page_cur, self.page_total);
             draw_text_centered(
                 cr,
-                Rect::new(698.0, 0.0, 76.0, TOP_BAR_H as f64),
+                REVIEW_PAGE_INDICATOR_RECT,
                 &p_str,
                 22.0,
                 true,
@@ -376,11 +383,11 @@ impl ReviewView {
 
     pub unsafe fn on_top_press(&mut self, x: f64, y: f64) {
         let prev = self.top_pressed;
-        self.top_pressed = if BTN_BACK.contains(x, y) {
+        self.top_pressed = if HIT_BACK.contains(x, y) {
             TopPress::Back
-        } else if self.can_undo && BTN_UNDO.contains(x, y) {
+        } else if self.can_undo && HIT_UNDO.contains(x, y) {
             TopPress::Undo
-        } else if BTN_MENU.contains(x, y) {
+        } else if HIT_MENU.contains(x, y) {
             TopPress::Menu
         } else {
             TopPress::None
@@ -403,9 +410,9 @@ impl ReviewView {
         }
 
         match was {
-            TopPress::Back if BTN_BACK.contains(x, y) => ReviewAction::BackToDecks,
-            TopPress::Undo if self.can_undo && BTN_UNDO.contains(x, y) => ReviewAction::Undo,
-            TopPress::Menu if BTN_MENU.contains(x, y) => ReviewAction::OpenMenu,
+            TopPress::Back if HIT_BACK.contains(x, y) => ReviewAction::BackToDecks,
+            TopPress::Undo if self.can_undo && HIT_UNDO.contains(x, y) => ReviewAction::Undo,
+            TopPress::Menu if HIT_MENU.contains(x, y) => ReviewAction::OpenMenu,
             _ => ReviewAction::None,
         }
     }

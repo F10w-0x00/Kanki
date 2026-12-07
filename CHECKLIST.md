@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 8 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 9 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **26** | **26 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **27** | **27 / 39** |
 
 ---
 
@@ -181,7 +181,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/focus_timer.rs`, `src/logic/mod.rs`, `src/ui/{mod,settings_view}.rs`, `src/config.rs`
   - **Acceptance Criteria**: Pure-Rust `FocusTimerState` tests verify pause/resume preserves exact remaining seconds and `focus_timer_secs=0` keeps timer `Hidden` (0 Hz wakeups); `CAIRO_ANTIALIAS_NONE` is applied before drawing arc/ring.
 
-- [ ] **P1-5: Expand 300 PPI hitboxes, add Exit confirmation & fix overflow/clamp panics**
+- [x] **P1-5: Expand 300 PPI hitboxes, add Exit confirmation & fix overflow/clamp panics**
   - **Scope**: Extend top-bar and footer button hitboxes vertically to full bar height (84px / ~7.1 mm on 300 PPI) with increased spacing between adjacent destructive/action pills (`Refresh`/`Exit`, `Undo`/`···`). Add a crisp confirmation modal on `Exit` (preventing accidental app close). Fix `src/ui/review_view.rs:240` `.clamp(320.0, 660.0 - total_w)` panic when `total_w > 340.0` by clamping upper bound with `.max(320.0)`. Widen `DeckView` count columns for 5-digit counts, clamp subdeck indent (`depth.min(6)`), and bound `ChoiceDialogState` message height with scroll/truncation so Cancel never clips off-screen.
   - **Targets**: `src/ui/{deck_view,review_view,settings_view,mod}.rs`, `src/i18n.rs`
   - **Acceptance Criteria**: Unit tests verify `counter_start_x` calculation with 6-digit queue counts never panics, `DeckView` deep nesting (`depth = 20`) stays within bounds, and `ChoiceDialog` with a 1,000-char server message keeps all buttons inside `SCREEN_H - 120`.

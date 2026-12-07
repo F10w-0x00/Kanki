@@ -12,7 +12,8 @@ use crate::ffi::gtk::*;
 use crate::i18n::UiLang;
 use crate::ui::theme::*;
 
-const BTN_SETTINGS_BACK: Rect = Rect::new(20.0, 16.0, 134.0, 52.0);
+const BTN_SETTINGS_BACK: Rect = Rect::new(18.0, 14.0, 138.0, 56.0);
+const HIT_SETTINGS_BACK: Rect = Rect::new(0.0, 0.0, 176.0, TOP_BAR_H as f64);
 
 const CTRL_W: i32 = 984;
 const CTRL_H: i32 = 390;
@@ -243,7 +244,7 @@ impl SettingsView {
 
     pub unsafe fn on_top_press(&mut self, x: f64, y: f64) {
         let prev = self.back_pressed;
-        self.back_pressed = BTN_SETTINGS_BACK.contains(x, y);
+        self.back_pressed = HIT_SETTINGS_BACK.contains(x, y);
         if self.back_pressed != prev {
             queue_draw_rect(self.top_area, BTN_SETTINGS_BACK);
         }
@@ -251,7 +252,7 @@ impl SettingsView {
 
     pub unsafe fn on_top_release(&mut self, x: f64, y: f64) -> bool {
         let was = self.back_pressed;
-        let hit = was && BTN_SETTINGS_BACK.contains(x, y);
+        let hit = was && HIT_SETTINGS_BACK.contains(x, y);
         self.back_pressed = false;
         if was {
             queue_draw_rect(self.top_area, BTN_SETTINGS_BACK);

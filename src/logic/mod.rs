@@ -510,6 +510,218 @@ impl AutoRefreshCounter {
     }
 }
 
+/// ============================================================================
+/// 9. Safe Layout & Overflow Guards (Review Counter, Deep Subdecks, Modal Sheet)
+/// ============================================================================
+pub const MAX_DECK_INDENT_DEPTH: usize = 6;
+pub const DECK_INDENT_STEP_PX: f64 = 34.0;
+pub const DECK_COUNT_COL_W: f64 = 92.0;
+pub const DECK_COUNT_COL_STEP: f64 = 96.0;
+pub const DECK_COUNTS_TOTAL_W: f64 = 296.0;
+
+pub const CHOICE_DIALOG_W: f64 = 760.0;
+pub const CHOICE_DIALOG_PAD_X: f64 = 36.0;
+pub const CHOICE_DIALOG_PAD_Y: f64 = 30.0;
+pub const CHOICE_DIALOG_BTN_H: f64 = 78.0;
+pub const CHOICE_DIALOG_BTN_GAP: f64 = 14.0;
+pub const CHOICE_DIALOG_MAX_H_MARGIN: f64 = 120.0;
+
+/// Compute safe horizontal start X for the Review top-bar 3-queue counter without
+/// ever panicking in `f64::clamp` when 5/6-digit queue counts exceed `right_limit - min_x`.
+pub fn compute_review_counter_start_x(
+    screen_w: f64,
+    total_w: f64,
+    min_x: f64,
+    right_limit: f64,
+) -> f64 {
+    let max_x = (right_limit - total_w).max(min_x);
+    let ideal = (screen_w - total_w) / 2.0;
+    ideal.clamp(min_x, max_x)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeckRowLayout {
+    pub clamped_depth: usize,
+    pub indent_px: f64,
+    pub chevron_x: f64,
+    pub text_x: f64,
+    pub name_w: f64,
+    pub count_xs: [f64; 3],
+    pub count_col_w: f64,
+}
+
+/// Compute non-overlapping horizontal geometry for a Deck Browser row.
+/// Clamps nesting depth (`depth.min(6)`) and widens count columns to fit 5-digit numbers.
+pub fn compute_deck_row_layout(
+    col_x: f64,
+    col_w: f64,
+    depth: usize,
+    has_children: bool,
+) -> DeckRowLayout {
+    let clamped_depth = depth.min(MAX_DECK_INDENT_DEPTH);
+    let indent_px = (clamped_depth as f64) * DECK_INDENT_STEP_PX;
+    let chevron_x = col_x + 12.0 + indent_px;
+    let text_x = if has_children {
+        chevron_x + 38.0
+    } else {
+        chevron_x
+    };
+    let counts_left = col_x + col_w - DECK_COUNTS_TOTAL_W;
+    let name_w = (counts_left - 12.0 - text_x).max(160.0);
+    let c0 = counts_left + 8.0;
+    let count_xs = [
+        c0,
+        c0 + DECK_COUNT_COL_STEP,
+        c0 + 2.0 * DECK_COUNT_COL_STEP,
+    ];
+    DeckRowLayout {
+        clamped_depth,
+        indent_px,
+        chevron_x,
+        text_x,
+        name_w,
+        count_xs,
+        count_col_w: DECK_COUNT_COL_W,
+    }
+}
+
+pub fn estimate_wrapped_lines(text: &str, max_w: f64, font_px: f64) -> usize {
+    if text.trim().is_empty() {
+        return 0;
+    }
+    let chars_per_line = (max_w / font_px).max(8.0);
+    let mut lines: usize = 0;
+    for para in text.split('\n') {
+        let units: f64 = para
+            .chars()
+            .map(|c| if c.is_ascii() { 0.58 } else { 1.05 })
+            .sum();
+        let n = (units / chars_per_line).ceil() as usize;
+        lines += n.max(1);
+    }
+    lines.max(1)
+}
+
+/// Truncate `text` cleanly on UTF-8 char boundaries so estimated wrapped height fits
+/// within `max_lines`, appending `"..."` if truncated.
+pub fn truncate_wrapped_message(
+    text: &str,
+    max_w: f64,
+    font_px: f64,
+    max_lines: usize,
+) -> String {
+    if max_lines == 0 || text.trim().is_empty() {
+        return String::new();
+    }
+    if estimate_wrapped_lines(text, max_w, font_px) <= max_lines {
+        return text.to_string();
+    }
+    let chars_per_line = (max_w / font_px).max(8.0);
+    let mut out = String::new();
+    let mut used_lines: usize = 1;
+    let mut cur_units: f64 = 0.0;
+    let ellipsis_reserve = 2.5;
+
+    for ch in text.chars() {
+        if ch == '\n' {
+            if used_lines >= max_lines {
+                break;
+            }
+            out.push('\n');
+            used_lines += 1;
+            cur_units = 0.0;
+            continue;
+        }
+        let u = if ch.is_ascii() { 0.58 } else { 1.05 };
+        let limit = if used_lines == max_lines {
+            (chars_per_line - ellipsis_reserve).max(4.0)
+        } else {
+            chars_per_line
+        };
+        if cur_units + u > limit {
+            if used_lines >= max_lines {
+                break;
+            }
+            used_lines += 1;
+            cur_units = u;
+            out.push(ch);
+        } else {
+            cur_units += u;
+            out.push(ch);
+        }
+    }
+    let trimmed = out.trim_end().to_string();
+    format!("{}...", trimmed)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceDialogLayout {
+    pub dialog_h: f64,
+    pub max_msg_h: f64,
+    pub display_message: String,
+    pub btn_h: f64,
+    pub btn_gap: f64,
+    pub buttons_top_y: f64,
+    pub buttons_bottom_y: f64,
+}
+
+/// Plan a bounded modal dialog layout that guarantees all action buttons (including Cancel)
+/// stay strictly inside `screen_h - 120` regardless of server message length or button count.
+pub fn plan_choice_dialog_layout(
+    title: &str,
+    message: &str,
+    button_count: usize,
+    screen_h: f64,
+) -> ChoiceDialogLayout {
+    let max_dialog_h = (screen_h - CHOICE_DIALOG_MAX_H_MARGIN).max(320.0);
+    let inner_w = CHOICE_DIALOG_W - 2.0 * CHOICE_DIALOG_PAD_X;
+    let title_lines = estimate_wrapped_lines(title, inner_w, 32.0).clamp(1, 3);
+    let title_h = (title_lines as f64) * 44.0;
+
+    let mut btn_h = CHOICE_DIALOG_BTN_H;
+    let mut btn_gap = CHOICE_DIALOG_BTN_GAP;
+    let calc_btns_h = |count: usize, h: f64, gap: f64| -> f64 {
+        if count == 0 {
+            0.0
+        } else {
+            (count as f64) * h + ((count - 1) as f64) * gap
+        }
+    };
+    let chrome_no_msg = CHOICE_DIALOG_PAD_Y + title_h + 10.0 + 18.0 + 20.0 + 26.0;
+    let mut buttons_total_h = calc_btns_h(button_count, btn_h, btn_gap);
+    if button_count > 0 && chrome_no_msg + buttons_total_h > max_dialog_h {
+        btn_gap = 10.0;
+        let avail_for_btns = (max_dialog_h - chrome_no_msg - ((button_count - 1) as f64) * btn_gap)
+            .max(48.0 * (button_count as f64));
+        btn_h = (avail_for_btns / (button_count as f64)).clamp(48.0, CHOICE_DIALOG_BTN_H);
+        buttons_total_h = calc_btns_h(button_count, btn_h, btn_gap);
+    }
+
+    let avail_msg_h = (max_dialog_h - chrome_no_msg - buttons_total_h).max(0.0);
+    let max_msg_lines = (avail_msg_h / 38.0).floor() as usize;
+    let display_message = truncate_wrapped_message(message, inner_w, 25.0, max_msg_lines);
+    let used_msg_lines = if display_message.trim().is_empty() {
+        0
+    } else {
+        estimate_wrapped_lines(&display_message, inner_w, 25.0).min(max_msg_lines.max(1))
+    };
+    let msg_h = ((used_msg_lines as f64) * 38.0).min(avail_msg_h);
+
+    let dialog_h = (chrome_no_msg + msg_h + buttons_total_h).min(max_dialog_h);
+    let buttons_bottom_y = (dialog_h - 26.0).max(0.0);
+    let buttons_top_y = (buttons_bottom_y - buttons_total_h).max(CHOICE_DIALOG_PAD_Y + title_h);
+
+    ChoiceDialogLayout {
+        dialog_h,
+        max_msg_h: avail_msg_h,
+        display_message,
+        btn_h,
+        btn_gap,
+        buttons_top_y,
+        buttons_bottom_y,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,5 +988,68 @@ mod tests {
         // interval == 1 fires on every reviewed card
         assert!(counter.record_card_reviewed(1));
         assert!(counter.record_card_reviewed(1));
+    }
+
+    #[test]
+    fn review_counter_start_x_never_panics_for_six_digit_counts() {
+        // Normal counter width centers cleanly on 1072px screen
+        let normal = compute_review_counter_start_x(1072.0, 120.0, 310.0, 674.0);
+        assert_eq!(normal, 476.0);
+
+        // Huge 6-digit queue counts (total_w > right_limit - min_x) must clamp safely, never panic
+        let huge = compute_review_counter_start_x(1072.0, 480.0, 310.0, 674.0);
+        assert_eq!(huge, 310.0);
+
+        let extreme = compute_review_counter_start_x(1072.0, 1500.0, 310.0, 674.0);
+        assert_eq!(extreme, 310.0);
+    }
+
+    #[test]
+    fn deck_row_layout_clamps_deep_nesting_and_fits_five_digit_counts() {
+        let deep = compute_deck_row_layout(56.0, 960.0, 20, true);
+        assert_eq!(deep.clamped_depth, MAX_DECK_INDENT_DEPTH);
+        assert_eq!(deep.indent_px, (MAX_DECK_INDENT_DEPTH as f64) * DECK_INDENT_STEP_PX);
+        assert!(deep.name_w >= 160.0, "deep subdeck name must keep readable width");
+        assert!(
+            deep.text_x + deep.name_w < deep.count_xs[0],
+            "deck name must never overlap 5-digit count columns"
+        );
+        assert!(
+            deep.count_col_w >= 90.0,
+            "count columns must be wide enough for 5-digit monospace counts"
+        );
+        assert!(
+            deep.count_xs[2] + deep.count_col_w <= 56.0 + 960.0,
+            "rightmost count column must stay within deck column bounds"
+        );
+    }
+
+    #[test]
+    fn choice_dialog_layout_bounds_long_server_message_within_screen() {
+        let long_msg = "AnkiWeb server error detail: ".repeat(40); // > 1,100 chars
+        assert!(long_msg.len() > 1000);
+        let layout = plan_choice_dialog_layout("Full Sync Required", &long_msg, 3, 1448.0);
+        assert!(
+            layout.dialog_h <= 1448.0 - 120.0,
+            "dialog height {} must stay <= SCREEN_H - 120",
+            layout.dialog_h
+        );
+        assert!(
+            layout.buttons_bottom_y <= layout.dialog_h,
+            "all buttons including Cancel must stay inside dialog bounds"
+        );
+        assert!(
+            layout.buttons_top_y >= 0.0 && layout.buttons_bottom_y > layout.buttons_top_y,
+            "button stack must have positive visible region"
+        );
+        assert!(
+            layout.display_message.ends_with("..."),
+            "oversized server message must truncate cleanly with ellipsis"
+        );
+
+        // Many buttons (e.g., 10 options) also stay within SCREEN_H - 120
+        let crowded = plan_choice_dialog_layout("Menu", "Pick:", 10, 1448.0);
+        assert!(crowded.dialog_h <= 1448.0 - 120.0);
+        assert!(crowded.buttons_bottom_y <= crowded.dialog_h);
     }
 }

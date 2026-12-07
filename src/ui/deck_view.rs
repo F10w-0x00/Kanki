@@ -8,7 +8,9 @@ use std::ptr;
 use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::i18n::UiLang;
-use crate::logic::{classify_deck_swipe, DeckBrowserState, DeckSwipe};
+use crate::logic::{
+    classify_deck_swipe, compute_deck_row_layout, DeckBrowserState, DeckSwipe,
+};
 use crate::ui::theme::*;
 
 const COL_X: f64 = 56.0;
@@ -16,15 +18,24 @@ const COL_W: f64 = 960.0;
 const ROW_TOP_Y: f64 = 16.0;
 const ROW_H: f64 = 114.0;
 
-// Top bar action pill hitboxes (1072x84) — sized generously for both EN ("Settings"/"Refresh") & ZH
-const BTN_SYNC: Rect = Rect::new(570.0, 16.0, 96.0, 52.0);
-const BTN_SETTINGS: Rect = Rect::new(678.0, 16.0, 132.0, 52.0);
-const BTN_REFRESH: Rect = Rect::new(822.0, 16.0, 122.0, 52.0);
-const BTN_EXIT: Rect = Rect::new(956.0, 16.0, 88.0, 52.0);
+// Top bar visual pills (y=14..70, generous spacing separating Refresh from Exit)
+// and expanded full-84px-tall 300 PPI touch hitboxes (~7.1mm vertical target).
+const BTN_SYNC: Rect = Rect::new(548.0, 14.0, 96.0, 56.0);
+const BTN_SETTINGS: Rect = Rect::new(660.0, 14.0, 134.0, 56.0);
+const BTN_REFRESH: Rect = Rect::new(812.0, 14.0, 124.0, 56.0);
+const BTN_EXIT: Rect = Rect::new(960.0, 14.0, 92.0, 56.0);
 
-// Footer pager pill hitboxes (1072x112)
-const BTN_PREV_PAGE: Rect = Rect::new(244.0, 12.0, 164.0, 52.0);
-const BTN_NEXT_PAGE: Rect = Rect::new(664.0, 12.0, 164.0, 52.0);
+const HIT_SYNC: Rect = Rect::new(540.0, 0.0, 112.0, TOP_BAR_H as f64);
+const HIT_SETTINGS: Rect = Rect::new(652.0, 0.0, 151.0, TOP_BAR_H as f64);
+const HIT_REFRESH: Rect = Rect::new(803.0, 0.0, 145.0, TOP_BAR_H as f64);
+const HIT_EXIT: Rect = Rect::new(952.0, 0.0, 120.0, TOP_BAR_H as f64);
+
+// Footer pager visual pills & expanded 84px-tall 300 PPI touch hitboxes (1072x112)
+const BTN_PREV_PAGE: Rect = Rect::new(220.0, 10.0, 184.0, 56.0);
+const BTN_NEXT_PAGE: Rect = Rect::new(668.0, 10.0, 184.0, 56.0);
+
+const HIT_PREV_PAGE: Rect = Rect::new(180.0, 0.0, 232.0, 84.0);
+const HIT_NEXT_PAGE: Rect = Rect::new(660.0, 0.0, 232.0, 84.0);
 
 pub const DECK_BANNER_RECT: Rect = Rect::new(COL_X + 20.0, 1170.0, COL_W - 40.0, 58.0);
 
@@ -124,9 +135,9 @@ impl DeckView {
         draw_hline(cr, 0.0, SCREEN_W as f64, (TOP_BAR_H as f64) - 0.75, 1.5, 0.0);
 
         // Left: Brand + deduplicated root due count
-        draw_text_left(cr, Rect::new(32.0, 0.0, 132.0, TOP_BAR_H as f64), "Kanki", 32.0, true, 0.0, false);
+        draw_text_left(cr, Rect::new(28.0, 0.0, 124.0, TOP_BAR_H as f64), "Kanki", 32.0, true, 0.0, false);
         let sub = lang.deck_due_summary(self.state.total_due);
-        draw_text_left(cr, Rect::new(158.0, 2.0, 398.0, TOP_BAR_H as f64), &sub, 23.0, false, 0.35, true);
+        draw_text_left(cr, Rect::new(152.0, 2.0, 384.0, TOP_BAR_H as f64), &sub, 23.0, false, 0.35, true);
 
         // Right: Minimalist tactile action pills (use static Bold for EN, crisp Regular for CJK)
         let primary_bold = !lang.is_cjk();
@@ -160,13 +171,13 @@ impl DeckView {
 
     pub unsafe fn on_top_press(&mut self, x: f64, y: f64) {
         let prev = self.top_pressed;
-        self.top_pressed = if BTN_SYNC.contains(x, y) {
+        self.top_pressed = if HIT_SYNC.contains(x, y) {
             TopPress::Sync
-        } else if BTN_SETTINGS.contains(x, y) {
+        } else if HIT_SETTINGS.contains(x, y) {
             TopPress::Settings
-        } else if BTN_REFRESH.contains(x, y) {
+        } else if HIT_REFRESH.contains(x, y) {
             TopPress::Refresh
-        } else if BTN_EXIT.contains(x, y) {
+        } else if HIT_EXIT.contains(x, y) {
             TopPress::Exit
         } else {
             TopPress::None
@@ -189,10 +200,10 @@ impl DeckView {
         }
 
         match was {
-            TopPress::Sync if BTN_SYNC.contains(x, y) => DeckAction::Sync,
-            TopPress::Settings if BTN_SETTINGS.contains(x, y) => DeckAction::OpenSettings,
-            TopPress::Refresh if BTN_REFRESH.contains(x, y) => DeckAction::RefreshScreen,
-            TopPress::Exit if BTN_EXIT.contains(x, y) => DeckAction::ExitApp,
+            TopPress::Sync if HIT_SYNC.contains(x, y) => DeckAction::Sync,
+            TopPress::Settings if HIT_SETTINGS.contains(x, y) => DeckAction::OpenSettings,
+            TopPress::Refresh if HIT_REFRESH.contains(x, y) => DeckAction::RefreshScreen,
+            TopPress::Exit if HIT_EXIT.contains(x, y) => DeckAction::ExitApp,
             _ => DeckAction::None,
         }
     }
@@ -227,12 +238,11 @@ impl DeckView {
                 let zero_fg = 0.45;
                 let chev_fg = if pressed { 0.0 } else { 0.25 };
 
-                let indent = (deck.depth as f64) * 34.0;
-                let mut text_x = COL_X + 12.0 + indent;
+                let layout = compute_deck_row_layout(COL_X, COL_W, deck.depth, deck.has_children);
 
                 if deck.has_children {
                     // Draw crisp Cairo vector chevron (zero font-tofu risk on Kindle OS)
-                    let cx = text_x + 15.0;
+                    let cx = layout.chevron_x + 15.0;
                     let cy = ry + ROW_H / 2.0;
                     cairo_set_source_rgb(cr, chev_fg, chev_fg, chev_fg);
                     cairo_new_path(cr);
@@ -249,17 +259,15 @@ impl DeckView {
                     }
                     cairo_close_path(cr);
                     cairo_fill(cr);
-                    text_x += 38.0;
                 }
 
-                let name_w = (COL_X + COL_W - 246.0 - text_x).max(160.0);
                 let name_px = if deck.has_children { 31.0 } else { 29.0 };
                 // Use static monospace stack (IBM Plex Mono or private override) so ASCII prefixes align strictly!
                 // Avoid FreeType synthetic fake-bold on CJK parent deck names.
                 let name_bold = deck.has_children && deck.name.is_ascii();
                 draw_text_left_for(
                     cr,
-                    Rect::new(text_x, ry, name_w, ROW_H),
+                    Rect::new(layout.text_x, ry, layout.name_w, ROW_H),
                     &deck.name,
                     ui_font_family_mono(),
                     name_px,
@@ -268,14 +276,14 @@ impl DeckView {
                     true,
                 );
 
-                // Right-aligned 3 tabular monospace columns: New | Learn | Review (true static Bold for > 0)
+                // Right-aligned 3 widened tabular monospace columns: New | Learn | Review (fits 5-digit counts)
                 let counts = [deck.new_count, deck.learn_count, deck.review_count];
                 for (ci, &val) in counts.iter().enumerate() {
-                    let cx = COL_X + COL_W - 236.0 + (ci as f64) * 78.0;
+                    let cx = layout.count_xs[ci];
                     let s = val.to_string();
                     draw_text_right_for(
                         cr,
-                        Rect::new(cx, ry, 68.0, ROW_H),
+                        Rect::new(cx, ry, layout.count_col_w, ROW_H),
                         &s,
                         ui_font_family_mono(),
                         27.0,
@@ -342,9 +350,10 @@ impl DeckView {
             None => return DeckAction::None,
         };
 
-        // Generous chevron hit area on parent decks
+        // Generous chevron hit area on parent decks (respects clamped nesting depth)
         if deck.has_children {
-            let chev_left = COL_X + (deck.depth as f64) * 34.0;
+            let layout = compute_deck_row_layout(COL_X, COL_W, deck.depth, true);
+            let chev_left = layout.chevron_x - 12.0;
             let chev_right = chev_left + 72.0;
             if x >= chev_left && x <= chev_right {
                 return DeckAction::ToggleCollapse(deck.full_name);
@@ -391,7 +400,7 @@ impl DeckView {
         let info = lang.page_of(cur_p, tot_p);
         draw_text_centered_for(
             cr,
-            Rect::new(416.0, 12.0, 240.0, 52.0),
+            Rect::new(412.0, 10.0, 248.0, 56.0),
             &info,
             ui_font_family_mono(),
             24.0,
@@ -430,9 +439,9 @@ impl DeckView {
         let has_prev = self.state.page > 0;
         let has_next = self.state.page + 1 < self.state.total_pages();
         let prev = self.footer_pressed;
-        self.footer_pressed = if has_prev && BTN_PREV_PAGE.contains(x, y) {
+        self.footer_pressed = if has_prev && HIT_PREV_PAGE.contains(x, y) {
             FooterPress::Prev
-        } else if has_next && BTN_NEXT_PAGE.contains(x, y) {
+        } else if has_next && HIT_NEXT_PAGE.contains(x, y) {
             FooterPress::Next
         } else {
             FooterPress::None
@@ -455,8 +464,8 @@ impl DeckView {
         }
 
         match was {
-            FooterPress::Prev if BTN_PREV_PAGE.contains(x, y) => DeckAction::PrevPage,
-            FooterPress::Next if BTN_NEXT_PAGE.contains(x, y) => DeckAction::NextPage,
+            FooterPress::Prev if HIT_PREV_PAGE.contains(x, y) => DeckAction::PrevPage,
+            FooterPress::Next if HIT_NEXT_PAGE.contains(x, y) => DeckAction::NextPage,
             _ => DeckAction::None,
         }
     }

@@ -33,9 +33,10 @@ use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
 use crate::logic::{
-    is_primary_button_press, is_primary_button_release, js_safe_json, AutoRefreshCounter,
-    CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker, FocusTimerState, ModalGuard,
-    TapDebouncer,
+    is_primary_button_press, is_primary_button_release, js_safe_json, plan_choice_dialog_layout,
+    AutoRefreshCounter, CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker,
+    FocusTimerState, ModalGuard, TapDebouncer, CHOICE_DIALOG_PAD_X, CHOICE_DIALOG_PAD_Y,
+    CHOICE_DIALOG_W,
 };
 use crate::ui::deck_view::{DeckAction, DeckView, DECK_BANNER_RECT};
 use crate::ui::review_view::{
@@ -60,6 +61,7 @@ const RESP_UNBURY: i32 = 5;
 const RESP_FULL_DOWNLOAD: i32 = 10;
 const RESP_FULL_UPLOAD: i32 = 11;
 const RESP_CANCEL_SYNC: i32 = 20;
+const RESP_CONFIRM_EXIT: i32 = 30;
 
 static LAST_CARD_TOKEN: AtomicU64 = AtomicU64::new(0);
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
@@ -77,6 +79,9 @@ struct ChoiceDialogState {
     lang: UiLang,
     width: f64,
     height: f64,
+    max_msg_h: f64,
+    btn_h: f64,
+    btn_gap: f64,
 }
 
 thread_local! {
@@ -608,7 +613,33 @@ fn handle_deck_action(action: DeckAction) {
             with_app(|app| app.auto_refresh.reset());
             eink::trigger_full_refresh();
         }
-        DeckAction::ExitApp => shutdown_cleanly(),
+        DeckAction::ExitApp => {
+            let ctx = with_app_ref(|app| (app.window, app.config.language, app.sync_rx.is_some()));
+            if let Some((win, lang, syncing)) = ctx {
+                let body = if syncing {
+                    lang.dialog_sync_busy_body()
+                } else {
+                    lang.dialog_exit_body()
+                };
+                let picked = unsafe {
+                    run_choice_dialog(
+                        win,
+                        lang,
+                        lang.dialog_exit_title(),
+                        body,
+                        &[
+                            (lang.btn_confirm_exit(), RESP_CONFIRM_EXIT),
+                            (lang.btn_cancel(), RESP_CANCEL),
+                        ],
+                    )
+                };
+                if picked == RESP_CONFIRM_EXIT {
+                    shutdown_cleanly();
+                }
+            } else {
+                shutdown_cleanly();
+            }
+        }
         DeckAction::OpenSettings => open_settings_page(PAGE_DECKS, None),
         DeckAction::Sync => {
             let busy_ctx = with_app_ref(|app| {
@@ -1061,20 +1092,6 @@ fn start_collection_sync(mode: SyncMode) {
     }
 }
 
-fn estimate_wrapped_lines(text: &str, max_w: f64, font_px: f64) -> usize {
-    let chars_per_line = (max_w / font_px).max(8.0);
-    let mut lines: usize = 0;
-    for para in text.split('\n') {
-        let units: f64 = para
-            .chars()
-            .map(|c| if c.is_ascii() { 0.58 } else { 1.05 })
-            .sum();
-        let n = (units / chars_per_line).ceil() as usize;
-        lines += n.max(1);
-    }
-    lines.max(1)
-}
-
 unsafe extern "C" fn on_choice_expose(
     _w: *mut GtkWidget,
     event: *mut GdkEventExpose,
@@ -1088,8 +1105,8 @@ unsafe extern "C" fn on_choice_expose(
     CHOICE_DIALOG.with(|cell| {
         if let Ok(mut guard) = cell.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
-                let pad_x = 36.0;
-                let pad_y = 30.0;
+                let pad_x = CHOICE_DIALOG_PAD_X;
+                let pad_y = CHOICE_DIALOG_PAD_Y;
                 let inner_w = st.width - pad_x * 2.0;
 
                 // Pure white paper canvas + crisp 2px pure-black outer frame (zero GTK2 gray dither!)
@@ -1104,23 +1121,36 @@ unsafe extern "C" fn on_choice_expose(
                     cr, pad_x, pad_y, inner_w, &st.title, 32.0, title_bold, 0.0,
                 ) as f64;
 
-                let msg_y = pad_y + title_h + 10.0;
-                let msg_h = if st.message.trim().is_empty() {
+                let btn_count = st.buttons.len();
+                let buttons_total_h = if btn_count == 0 {
                     0.0
                 } else {
-                    draw_text_wrapped(cr, pad_x, msg_y, inner_w, &st.message, 25.0, false, 0.18)
-                        as f64
+                    (btn_count as f64) * st.btn_h + ((btn_count - 1) as f64) * st.btn_gap
+                };
+                let max_sep_y = (st.height - 26.0 - buttons_total_h - 20.0).max(pad_y + title_h + 12.0);
+
+                let msg_y = pad_y + title_h + 10.0;
+                let allowed_msg_h = (max_sep_y - 18.0 - msg_y).min(st.max_msg_h).max(0.0);
+                let msg_h = if st.message.trim().is_empty() || allowed_msg_h <= 1.0 {
+                    0.0
+                } else {
+                    cairo_save(cr);
+                    cairo_rectangle(cr, pad_x, msg_y, inner_w, allowed_msg_h);
+                    cairo_clip(cr);
+                    let drawn_h = draw_text_wrapped(
+                        cr, pad_x, msg_y, inner_w, &st.message, 25.0, false, 0.18,
+                    ) as f64;
+                    cairo_restore(cr);
+                    drawn_h.min(allowed_msg_h)
                 };
 
-                let sep_y = msg_y + msg_h + 18.0;
+                let sep_y = (msg_y + msg_h + 18.0).min(max_sep_y);
                 draw_hline(cr, pad_x, st.width - pad_x, sep_y, 1.5, 0.55);
 
-                let btn_h = 78.0;
-                let btn_gap = 14.0;
                 let mut cur_y = sep_y + 20.0;
                 st.button_rects.clear();
                 for (i, (label, resp_id)) in st.buttons.iter().enumerate() {
-                    let r = Rect::new(pad_x, cur_y, inner_w, btn_h);
+                    let r = Rect::new(pad_x, cur_y, inner_w, st.btn_h);
                     st.button_rects.push(r);
                     let pressed = st.pressed_idx == Some(i);
                     let is_cancel = *resp_id == RESP_CANCEL;
@@ -1139,7 +1169,7 @@ unsafe extern "C" fn on_choice_expose(
                         text_gray,
                         pressed,
                     );
-                    cur_y += btn_h + btn_gap;
+                    cur_y += st.btn_h + st.btn_gap;
                 }
             }
         }
@@ -1240,21 +1270,9 @@ unsafe fn run_choice_dialog(
         eprintln!("[UI] Warning: nested run_choice_dialog({:?}) blocked while modal is active", title);
         return RESP_CANCEL;
     };
-    let dlg_w: f64 = 760.0;
-    let inner_w: f64 = dlg_w - 72.0;
-    let msg_lines = if message.trim().is_empty() {
-        0
-    } else {
-        estimate_wrapped_lines(message, inner_w, 25.0)
-    };
-    let est_h = (30.0
-        + 46.0
-        + 10.0
-        + (msg_lines as f64) * 38.0
-        + 38.0
-        + (buttons.len() as f64) * 92.0
-        + 26.0)
-        .min((SCREEN_H - 120) as f64);
+    let dlg_w: f64 = CHOICE_DIALOG_W;
+    let layout = plan_choice_dialog_layout(title, message, buttons.len(), SCREEN_H as f64);
+    let est_h = layout.dialog_h;
 
     let dialog = gtk_dialog_new();
     let d_title = CString::new(format!("L:D_N:dialog_ID:{}_PC:N", eink::APP_ID)).unwrap();
@@ -1318,13 +1336,16 @@ unsafe fn run_choice_dialog(
             dialog,
             area: draw_area,
             title: title.to_string(),
-            message: message.to_string(),
+            message: layout.display_message,
             buttons: buttons.iter().map(|&(l, id)| (l.to_string(), id)).collect(),
             button_rects: Vec::with_capacity(buttons.len()),
             pressed_idx: None,
             lang,
             width: dlg_w,
             height: est_h,
+            max_msg_h: layout.max_msg_h,
+            btn_h: layout.btn_h,
+            btn_gap: layout.btn_gap,
         });
     });
 
@@ -1336,11 +1357,11 @@ unsafe fn run_choice_dialog(
     gtk_widget_destroy(dialog);
 
     // Wipe modal dialog frame ghosting cleanly after Xorg finishes repainting underlying view.
-    // Skip for RESP_REFRESH (handled explicitly) and card-advancing actions (RESP_BURY/SUSPEND/UNBURY),
-    // which defer the single GC16 refresh until the replacement card completes RENDER_DONE.
+    // Skip for RESP_REFRESH (handled explicitly), RESP_CONFIRM_EXIT (exiting), and card-advancing
+    // actions (RESP_BURY/SUSPEND/UNBURY), which defer GC16 until the replacement card completes RENDER_DONE.
     if !matches!(
         response,
-        RESP_REFRESH | RESP_BURY | RESP_SUSPEND | RESP_UNBURY
+        RESP_REFRESH | RESP_BURY | RESP_SUSPEND | RESP_UNBURY | RESP_CONFIRM_EXIT
     ) {
         schedule_clean_refresh(450);
     }

@@ -674,6 +674,27 @@ impl UiLang {
             Self::Zh => "取消搁置并立即学习",
         }
     }
+
+    pub fn dialog_exit_title(self) -> &'static str {
+        match self {
+            Self::En => "Exit Kanki?",
+            Self::Zh => "退出 Kanki？",
+        }
+    }
+
+    pub fn dialog_exit_body(self) -> &'static str {
+        match self {
+            Self::En => "Save your review progress and close Kanki?",
+            Self::Zh => "将安全保存学习进度并退出 Kanki，确认退出吗？",
+        }
+    }
+
+    pub fn btn_confirm_exit(self) -> &'static str {
+        match self {
+            Self::En => "Exit Kanki",
+            Self::Zh => "确认退出",
+        }
+    }
 }
 
 #[cfg(test)]
