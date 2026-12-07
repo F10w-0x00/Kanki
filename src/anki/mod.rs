@@ -5,17 +5,59 @@
 pub mod sync;
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anki::card::{CardId, CardQueueNumber};
 use anki::collection::{Collection, CollectionBuilder};
 use anki::decks::DeckId;
 use anki::ops::Op;
+use anki::prelude::I18n;
 use anki::scheduler::answering::{CardAnswer, Rating};
-use anki::scheduler::states::SchedulingStates;
+use anki::scheduler::states::{CardState, FilteredState, NormalState, SchedulingStates};
 use anki::timestamp::{TimestampMillis, TimestampSecs};
 use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryOrSuspendMode;
+use anki_proto::scheduler::unbury_deck_request::Mode as UnburyDeckMode;
 use serde::{Deserialize, Serialize};
+
+use crate::i18n::UiLang;
+
+/// Return a process-wide cached `anki::prelude::I18n` bundle for `lang` (cheap `Arc` clone),
+/// avoiding repeated 195 KB FTL AST parses while localizing `studied_today()` and intervals.
+pub fn cached_rslib_i18n(lang: UiLang) -> I18n {
+    static EN_I18N: OnceLock<I18n> = OnceLock::new();
+    static ZH_I18N: OnceLock<I18n> = OnceLock::new();
+    match lang {
+        UiLang::En => EN_I18N.get_or_init(|| I18n::new(&["en"])).clone(),
+        UiLang::Zh => ZH_I18N.get_or_init(|| I18n::new(&["zh-CN"])).clone(),
+    }
+}
+
+/// Clamp raw millisecond elapsed time to `u32::MAX` without pre-clamp `u128 as u32` truncation
+/// and without hardcoding 60s so rslib's deck preset `cap_answer_time_to_secs` enforces the true cap.
+pub fn clamped_elapsed_ms(raw_ms: u128) -> u32 {
+    raw_ms.min(u32::MAX as u128) as u32
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeechNotice {
+    TaggedOnly,
+    Suspended,
+}
+
+/// Mirror `CardState::leeched()` (which is `pub(crate)` in rslib) via public state fields.
+pub fn card_state_is_leeched(state: CardState) -> bool {
+    let normal = match state {
+        CardState::Normal(n) => n,
+        CardState::Filtered(FilteredState::Rescheduling(f)) => f.original_state,
+        CardState::Filtered(FilteredState::Preview(_)) => return false,
+    };
+    match normal {
+        NormalState::Review(r) => r.leeched,
+        NormalState::Relearning(rl) => rl.review.leeched,
+        NormalState::New(_) | NormalState::Learning(_) => false,
+    }
+}
 
 pub const SQLITE_BUSY_TIMEOUT_MS: u64 = 3000;
 /// Cap SQLite's per-connection page cache to 4 MiB (`-4096` KiB) instead of desktop rslib's
@@ -126,11 +168,14 @@ pub enum AdvanceResult {
         can_undo: bool,
         deck_name: String,
     },
-    /// Deck has no remaining due cards today
+    /// Deck has no remaining due cards right now (includes rslib `congrats_info()` details)
     DeckFinished {
         studied_today: String,
         can_undo: bool,
         deck_name: String,
+        learn_remaining: u32,
+        secs_until_next_learn: u32,
+        has_buried: bool,
     },
 }
 
@@ -139,10 +184,13 @@ pub struct AnkiService {
     col_path: PathBuf,
     media_dir: PathBuf,
     media_db: PathBuf,
+    ui_lang: UiLang,
     current_card_id: Option<CardId>,
-    card_shown_at: Option<Instant>,
+    card_timer_started_at: Option<Instant>,
+    card_elapsed_accum_ms: u128,
     current_states: Option<SchedulingStates>,
     last_rate_recovered: bool,
+    last_leech_notice: Option<LeechNotice>,
 }
 
 impl Default for AnkiService {
@@ -158,10 +206,30 @@ impl AnkiService {
             col_path: PathBuf::new(),
             media_dir: PathBuf::new(),
             media_db: PathBuf::new(),
+            ui_lang: UiLang::default(),
             current_card_id: None,
-            card_shown_at: None,
+            card_timer_started_at: None,
+            card_elapsed_accum_ms: 0,
             current_states: None,
             last_rate_recovered: false,
+            last_leech_notice: None,
+        }
+    }
+
+    /// Update active UI language used to initialize `CollectionBuilder::set_tr(...)`.
+    /// Reopens an open file-backed collection cleanly so `studied_today()` and intervals switch locale.
+    pub fn set_ui_lang(&mut self, lang: UiLang) {
+        if self.ui_lang == lang {
+            return;
+        }
+        self.ui_lang = lang;
+        if self.col.is_some() && !self.col_path.as_os_str().is_empty() {
+            if let Err(e) = self.reopen_collection() {
+                eprintln!(
+                    "[ANKI] Warning: failed to reopen collection on language switch: {}",
+                    e
+                );
+            }
         }
     }
 
@@ -169,6 +237,41 @@ impl AnkiService {
     /// (e.g. day rollover across 4 AM or modified card) by refreshing the active queue.
     pub fn take_rate_recovered(&mut self) -> bool {
         std::mem::take(&mut self.last_rate_recovered)
+    }
+
+    /// Returns `Some(LeechNotice)` once if the preceding `rate_card()` triggered a leech threshold.
+    pub fn take_leech_notice(&mut self) -> Option<LeechNotice> {
+        self.last_leech_notice.take()
+    }
+
+    /// Pause per-card elapsed answer tracking (e.g., while Settings, Menu, or device sleep is active).
+    pub fn pause_card_timer(&mut self) {
+        if let Some(started) = self.card_timer_started_at.take() {
+            self.card_elapsed_accum_ms = self
+                .card_elapsed_accum_ms
+                .saturating_add(started.elapsed().as_millis());
+        }
+    }
+
+    /// Resume per-card elapsed answer tracking when returning to an active card.
+    pub fn resume_card_timer(&mut self) {
+        if self.current_card_id.is_some() && self.card_timer_started_at.is_none() {
+            self.card_timer_started_at = Some(Instant::now());
+        }
+    }
+
+    /// Total accumulated active viewing time for the current card in milliseconds (clamped to `u32::MAX`).
+    pub fn elapsed_card_ms(&self) -> u32 {
+        let running = self
+            .card_timer_started_at
+            .map(|t| t.elapsed().as_millis())
+            .unwrap_or(0);
+        let total = self.card_elapsed_accum_ms.saturating_add(running);
+        if total == 0 && self.card_timer_started_at.is_none() {
+            1000
+        } else {
+            clamped_elapsed_ms(total)
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -192,6 +295,7 @@ impl AnkiService {
         self.close_collection();
         let mut builder = CollectionBuilder::new(col_path);
         builder.set_media_paths(media_folder, media_db);
+        builder.set_tr(cached_rslib_i18n(self.ui_lang));
         let col = builder
             .build()
             .map_err(|e| format!("Failed to open collection {:?}: {:?}", col_path, e))?;
@@ -229,13 +333,21 @@ impl AnkiService {
 
     #[cfg(test)]
     pub fn open_in_memory(&mut self) -> Result<(), String> {
-        let col = CollectionBuilder::default()
+        let mut builder = CollectionBuilder::default();
+        builder.set_tr(cached_rslib_i18n(self.ui_lang));
+        let col = builder
             .build()
             .map_err(|e| format!("In-memory collection build failed: {:?}", e))?;
         configure_sqlite_pragmas(&col)?;
         self.col = Some(col);
         self.clear_active_card();
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory_with_lang(&mut self, lang: UiLang) -> Result<(), String> {
+        self.ui_lang = lang;
+        self.open_in_memory()
     }
 
     #[cfg(test)]
@@ -246,7 +358,8 @@ impl AnkiService {
     fn clear_active_card(&mut self) {
         self.current_card_id = None;
         self.current_states = None;
-        self.card_shown_at = None;
+        self.card_timer_started_at = None;
+        self.card_elapsed_accum_ms = 0;
     }
 
     pub fn active_card_id(&self) -> Option<i64> {
@@ -277,10 +390,11 @@ impl AnkiService {
         let mut decks = Vec::new();
         flatten_deck_tree(&tree.children, 0, "", &mut decks);
 
+        let fallback = self.ui_lang.studied_today_fallback();
         let studied_today = strip_invisible_bidi(
             &col.studied_today()
                 .map(|s| s.replace('\n', " "))
-                .unwrap_or_else(|_| "Studied 0 cards in 0 seconds today".to_string()),
+                .unwrap_or_else(|_| fallback.to_string()),
         );
 
         Ok(DeckListData {
@@ -291,14 +405,15 @@ impl AnkiService {
     }
 
     pub fn studied_today(&mut self) -> String {
+        let fallback = self.ui_lang.studied_today_fallback();
         if let Some(col) = self.col.as_mut() {
             let raw = col
                 .studied_today()
                 .map(|s| s.replace('\n', " "))
-                .unwrap_or_else(|_| "Studied 0 cards in 0 seconds today".to_string());
+                .unwrap_or_else(|_| fallback.to_string());
             strip_invisible_bidi(&raw)
         } else {
-            "Studied 0 cards in 0 seconds today".to_string()
+            fallback.to_string()
         }
     }
 
@@ -353,7 +468,18 @@ impl AnkiService {
         rating: Rating,
         prefetched_cid: Option<i64>,
     ) -> Result<AdvanceResult, String> {
+        self.rate_card_with_elapsed(expected_cid, rating, prefetched_cid, None)
+    }
+
+    pub fn rate_card_with_elapsed(
+        &mut self,
+        expected_cid: i64,
+        rating: Rating,
+        prefetched_cid: Option<i64>,
+        elapsed_ms_override: Option<u32>,
+    ) -> Result<AdvanceResult, String> {
         self.last_rate_recovered = false;
+        self.last_leech_notice = None;
         let active_cid = self.current_card_id.ok_or("No active card to rate")?;
         if active_cid.0 != expected_cid {
             return Err(format!(
@@ -374,11 +500,9 @@ impl AnkiService {
             Rating::Good => states.good,
             Rating::Easy => states.easy,
         };
+        let is_leeched = card_state_is_leeched(new_state);
 
-        let elapsed_ms = self
-            .card_shown_at
-            .map(|t| (t.elapsed().as_millis() as u32).min(60_000))
-            .unwrap_or(1000);
+        let elapsed_ms = elapsed_ms_override.unwrap_or_else(|| self.elapsed_card_ms());
 
         let mut answer = CardAnswer {
             card_id: active_cid,
@@ -398,11 +522,35 @@ impl AnkiService {
 
         match answer_res {
             Ok(_) => {
+                if is_leeched {
+                    let is_suspended = self
+                        .col
+                        .as_ref()
+                        .and_then(|col| {
+                            col.storage
+                                .db()
+                                .query_row(
+                                    &format!("SELECT queue FROM cards WHERE id = {}", active_cid.0),
+                                    [],
+                                    |row| row.get::<_, i64>(0),
+                                )
+                                .ok()
+                        })
+                        .is_some_and(|q| q == -1);
+                    let notice = if is_suspended {
+                        LeechNotice::Suspended
+                    } else {
+                        LeechNotice::TaggedOnly
+                    };
+                    self.last_leech_notice = Some(notice);
+                    println!("[ANKI] Leech triggered on card {} ({:?})", active_cid.0, notice);
+                }
                 self.clear_active_card();
                 println!(
-                    "[ANKI] Rated card {} as {}",
+                    "[ANKI] Rated card {} as {} (ms={})",
                     active_cid.0,
-                    rating_label(rating)
+                    rating_label(rating),
+                    answer.milliseconds_taken
                 );
                 let adv = self.advance_after_mutation(prefetched_cid)?;
                 self.wal_checkpoint()?;
@@ -478,6 +626,24 @@ impl AnkiService {
         Ok(adv)
     }
 
+    /// Unbury all user- and scheduler-buried cards in the currently selected deck and return next card.
+    pub fn unbury_current_deck(&mut self) -> Result<AdvanceResult, String> {
+        {
+            let col = self.col.as_mut().ok_or("Collection not open")?;
+            let cur_id = col
+                .get_current_deck()
+                .map(|d| d.id)
+                .map_err(|e| format!("Failed to get current deck for unbury: {:?}", e))?;
+            col.unbury_deck(cur_id, UnburyDeckMode::All)
+                .map_err(|e| format!("Unbury deck {} failed: {:?}", cur_id.0, e))?;
+        }
+        self.clear_active_card();
+        println!("[ANKI] Unburied buried cards in current deck.");
+        let adv = self.advance_after_mutation(None)?;
+        self.wal_checkpoint()?;
+        Ok(adv)
+    }
+
     /// Force an immediate re-render of the head of the current queue (self-healing PREFETCH_MISS).
     pub fn refresh_current_immediate(&mut self) -> Result<AdvanceResult, String> {
         self.advance_after_mutation(None)
@@ -488,24 +654,39 @@ impl AnkiService {
         prefetched_cid: Option<i64>,
     ) -> Result<AdvanceResult, String> {
         let can_undo = self.can_undo();
+        let default_title = self.ui_lang.review_default_title();
         let col = self.col.as_mut().ok_or("Collection not open")?;
 
         let deck_name = col
             .get_current_deck()
             .map(|d| short_deck_name(&d.name.human_name()))
-            .unwrap_or_else(|_| "Review".to_string());
+            .unwrap_or_else(|_| default_title.to_string());
 
         let queued = col
             .get_queued_cards(2, false)
             .map_err(|e| format!("Failed to fetch queued cards: {:?}", e))?;
 
         if queued.cards.is_empty() {
+            let (learn_remaining, secs_until_next_learn, has_buried) = match col.congrats_info() {
+                Ok(info) => (
+                    info.learn_remaining,
+                    info.secs_until_next_learn,
+                    info.have_sched_buried || info.have_user_buried,
+                ),
+                Err(e) => {
+                    eprintln!("[ANKI] Warning: congrats_info() failed: {:?}", e);
+                    (0, 86_400, false)
+                }
+            };
             self.clear_active_card();
             let studied_today = self.studied_today();
             return Ok(AdvanceResult::DeckFinished {
                 studied_today,
                 can_undo,
                 deck_name,
+                learn_remaining,
+                secs_until_next_learn,
+                has_buried,
             });
         }
 
@@ -526,7 +707,8 @@ impl AnkiService {
 
         self.current_card_id = Some(cur_cid);
         self.current_states = Some(current_queued.states.clone());
-        self.card_shown_at = Some(Instant::now());
+        self.card_timer_started_at = Some(Instant::now());
+        self.card_elapsed_accum_ms = 0;
 
         let next_payload = if queued.cards.len() > 1 {
             let next_q = &queued.cards[1];
@@ -1102,5 +1284,331 @@ mod tests {
             other => panic!("Expected RenderImmediate restoring b1, got {:?}", other),
         }
         assert!(!svc.can_undo());
+    }
+
+    fn update_default_deck_config<F>(col: &mut Collection, target_deck_id: i64, mutate: F)
+    where
+        F: FnOnce(&mut anki::deckconfig::DeckConfig),
+    {
+        let output = col
+            .get_deck_configs_for_update(DeckId(target_deck_id))
+            .unwrap();
+        let mut configs: Vec<anki::deckconfig::DeckConfig> = output
+            .all_config
+            .into_iter()
+            .map(|c| c.config.unwrap().into())
+            .collect();
+        mutate(&mut configs[0]);
+        let limits = output
+            .current_deck
+            .and_then(|d| d.limits)
+            .unwrap_or_default();
+        col.update_deck_configs(anki::deckconfig::UpdateDeckConfigsRequest {
+            target_deck_id: DeckId(target_deck_id),
+            configs,
+            removed_config_ids: vec![],
+            mode: anki_proto::deck_config::UpdateDeckConfigsMode::Normal,
+            card_state_customizer: String::new(),
+            limits,
+            new_cards_ignore_review_limit: false,
+            apply_all_parent_limits: false,
+            fsrs: false,
+            fsrs_reschedule: false,
+            fsrs_health_check: false,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn answer_time_respects_deck_preset_cap_over_60s() {
+        // u128 overflow must clamp to u32::MAX rather than wrapping via `as u32`
+        assert_eq!(clamped_elapsed_ms(u128::from(u32::MAX) + 50_000), u32::MAX);
+        assert_eq!(clamped_elapsed_ms(95_000), 95_000);
+
+        let (mut svc, _parent, child_id) = setup_service_with_decks();
+        update_default_deck_config(svc.collection_mut().unwrap(), child_id, |cfg| {
+            cfg.inner.cap_answer_time_to_secs = 120;
+        });
+
+        let c1 = match svc.enter_deck(child_id).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected RenderImmediate, got {:?}", other),
+        };
+
+        // Pause/resume must freeze accumulation while paused
+        svc.pause_card_timer();
+        let paused_ms = svc.elapsed_card_ms();
+        std::thread::sleep(Duration::from_millis(25));
+        assert_eq!(svc.elapsed_card_ms(), paused_ms);
+        svc.resume_card_timer();
+
+        // 90s answer must be stored verbatim (NOT clamped to hardcoded 60s)
+        let next = svc
+            .rate_card_with_elapsed(c1, Rating::Easy, None, Some(90_000))
+            .unwrap();
+        let c1_time: i64 = svc
+            .collection_mut()
+            .unwrap()
+            .storage
+            .db()
+            .query_row(
+                &format!("SELECT time FROM revlog WHERE cid = {}", c1),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(c1_time, 90_000);
+
+        // 150s answer must be capped at the deck preset's 120s (120_000 ms)
+        let c2 = match next {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected second card, got {:?}", other),
+        };
+        let _ = svc
+            .rate_card_with_elapsed(c2, Rating::Easy, None, Some(150_000))
+            .unwrap();
+        let c2_time: i64 = svc
+            .collection_mut()
+            .unwrap()
+            .storage
+            .db()
+            .query_row(
+                &format!("SELECT time FROM revlog WHERE cid = {}", c2),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(c2_time, 120_000);
+    }
+
+    #[test]
+    fn leech_threshold_lapse_sets_leech_notice() {
+        // Case 1: TagOnly leech action
+        let (mut svc_tag, _parent, deck_tag) = setup_service_with_decks();
+        {
+            let col = svc_tag.collection_mut().unwrap();
+            update_default_deck_config(col, deck_tag, |cfg| {
+                cfg.inner.leech_threshold = 4;
+                cfg.inner.leech_action = anki::deckconfig::LeechAction::TagOnly as i32;
+            });
+            col.storage
+                .db()
+                .execute_batch(
+                    "UPDATE cards SET type = 2, queue = 2, ivl = 10, due = 0, factor = 2500, lapses = 3;",
+                )
+                .unwrap();
+        }
+        let cid_tag = match svc_tag.enter_deck(deck_tag).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected review card, got {:?}", other),
+        };
+        let _ = svc_tag.rate_card(cid_tag, Rating::Again, None).unwrap();
+        assert_eq!(svc_tag.take_leech_notice(), Some(LeechNotice::TaggedOnly));
+        assert_eq!(svc_tag.take_leech_notice(), None);
+        let (q_tag, tags_str): (i64, String) = svc_tag
+            .collection_mut()
+            .unwrap()
+            .storage
+            .db()
+            .query_row(
+                &format!(
+                    "SELECT c.queue, n.tags FROM cards c JOIN notes n ON c.nid = n.id WHERE c.id = {}",
+                    cid_tag
+                ),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_ne!(q_tag, -1, "TagOnly leech must not suspend the card");
+        assert!(
+            tags_str.to_ascii_lowercase().contains("leech"),
+            "leech tag must be applied (got {:?})",
+            tags_str
+        );
+
+        // Case 2: Suspend leech action
+        let (mut svc_susp, _parent2, deck_susp) = setup_service_with_decks();
+        {
+            let col = svc_susp.collection_mut().unwrap();
+            update_default_deck_config(col, deck_susp, |cfg| {
+                cfg.inner.leech_threshold = 4;
+                cfg.inner.leech_action = anki::deckconfig::LeechAction::Suspend as i32;
+            });
+            col.storage
+                .db()
+                .execute_batch(
+                    "UPDATE cards SET type = 2, queue = 2, ivl = 10, due = 0, factor = 2500, lapses = 3;",
+                )
+                .unwrap();
+        }
+        let cid_susp = match svc_susp.enter_deck(deck_susp).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected review card, got {:?}", other),
+        };
+        let _ = svc_susp.rate_card(cid_susp, Rating::Again, None).unwrap();
+        assert_eq!(svc_susp.take_leech_notice(), Some(LeechNotice::Suspended));
+        let q_susp: i64 = svc_susp
+            .collection_mut()
+            .unwrap()
+            .storage
+            .db()
+            .query_row(
+                &format!("SELECT queue FROM cards WHERE id = {}", cid_susp),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(q_susp, -1, "Suspend leech action must set card queue to -1");
+    }
+
+    #[test]
+    fn deck_finished_reports_congrats_info_for_learning_wait_and_buried() {
+        let mut svc = AnkiService::new();
+        svc.open_in_memory().unwrap();
+        let (deck_id, c2_id) = {
+            let col = svc.collection_mut().unwrap();
+            let deck = col.get_or_create_normal_deck("CongratsDeck").unwrap();
+            let nts = col.get_all_notetypes().unwrap();
+            let basic = nts
+                .iter()
+                .find(|nt| {
+                    matches!(nt.config.kind(), anki::notetype::NotetypeKind::Normal)
+                        && nt.fields.len() >= 2
+                })
+                .cloned()
+                .expect("basic notetype");
+            let mut n1 = basic.new_note();
+            n1.set_field(0, "LearnWait Q").unwrap();
+            n1.set_field(1, "LearnWait A").unwrap();
+            col.add_note(&mut n1, deck.id).unwrap();
+
+            let mut n2 = basic.new_note();
+            n2.set_field(0, "BuryMe Q").unwrap();
+            n2.set_field(1, "BuryMe A").unwrap();
+            col.add_note(&mut n2, deck.id).unwrap();
+
+            let cids: Vec<i64> = {
+                let mut stmt = col
+                    .storage
+                    .db()
+                    .prepare("SELECT id FROM cards ORDER BY id ASC")
+                    .unwrap();
+                stmt.query_map([], |row| row.get(0))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+            };
+            let future_due = TimestampSecs::now().0 + 3600;
+            col.storage
+                .db()
+                .execute_batch(&format!(
+                    "UPDATE cards SET type = 1, queue = 1, due = {}, left = 1001 WHERE id = {};",
+                    future_due, cids[0]
+                ))
+                .unwrap();
+            (deck.id.0, cids[1])
+        };
+
+        // Enter deck -> only c2 is immediately due; burying c2 yields DeckFinished with congrats_info
+        let active = match svc.enter_deck(deck_id).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected c2 to be shown, got {:?}", other),
+        };
+        assert_eq!(active, c2_id);
+
+        match svc.bury_current().unwrap() {
+            AdvanceResult::DeckFinished {
+                learn_remaining,
+                secs_until_next_learn,
+                has_buried,
+                ..
+            } => {
+                assert_eq!(learn_remaining, 1);
+                assert!(
+                    (60..86_400).contains(&secs_until_next_learn),
+                    "expected pending learning wait seconds in [60, 86400), got {}",
+                    secs_until_next_learn
+                );
+                assert!(has_buried, "buried card must be reported in DeckFinished");
+            }
+            other => panic!("Expected DeckFinished, got {:?}", other),
+        }
+
+        // unbury_current_deck() must restore the buried card for immediate study
+        match svc.unbury_current_deck().unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => {
+                assert_eq!(current.card_id, c2_id);
+            }
+            other => panic!("Expected RenderImmediate restoring c2, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn zh_cn_i18n_localizes_studied_today_and_intervals() {
+        let mut en_svc = AnkiService::new();
+        en_svc.open_in_memory_with_lang(UiLang::En).unwrap();
+        let en_deck_id = {
+            let col = en_svc.collection_mut().unwrap();
+            let deck = col.get_or_create_normal_deck("LocaleDeck").unwrap();
+            let basic = col
+                .get_all_notetypes()
+                .unwrap()
+                .into_iter()
+                .find(|nt| {
+                    matches!(nt.config.kind(), anki::notetype::NotetypeKind::Normal)
+                        && nt.fields.len() >= 2
+                })
+                .unwrap();
+            let mut note = basic.new_note();
+            note.set_field(0, "Q").unwrap();
+            note.set_field(1, "A").unwrap();
+            col.add_note(&mut note, deck.id).unwrap();
+            deck.id.0
+        };
+        let en_studied = en_svc.studied_today();
+        let en_intervals = match en_svc.enter_deck(en_deck_id).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.intervals,
+            other => panic!("Expected EN card, got {:?}", other),
+        };
+
+        let mut zh_svc = AnkiService::new();
+        zh_svc.open_in_memory_with_lang(UiLang::Zh).unwrap();
+        let zh_deck_id = {
+            let col = zh_svc.collection_mut().unwrap();
+            let deck = col.get_or_create_normal_deck("LocaleDeck").unwrap();
+            let basic = col
+                .get_all_notetypes()
+                .unwrap()
+                .into_iter()
+                .find(|nt| {
+                    matches!(nt.config.kind(), anki::notetype::NotetypeKind::Normal)
+                        && nt.fields.len() >= 2
+                })
+                .unwrap();
+            let mut note = basic.new_note();
+            note.set_field(0, "Q").unwrap();
+            note.set_field(1, "A").unwrap();
+            col.add_note(&mut note, deck.id).unwrap();
+            deck.id.0
+        };
+        let zh_studied = zh_svc.studied_today();
+        let zh_intervals = match zh_svc.enter_deck(zh_deck_id).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.intervals,
+            other => panic!("Expected ZH card, got {:?}", other),
+        };
+
+        let has_cjk = |s: &str| s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+        assert_ne!(zh_studied, en_studied);
+        assert!(
+            has_cjk(&zh_studied),
+            "zh-CN studied_today must contain Chinese text, got {:?}",
+            zh_studied
+        );
+        assert_ne!(zh_intervals, en_intervals);
+        assert!(
+            zh_intervals.iter().any(|s| has_cjk(s)),
+            "zh-CN interval labels must contain Chinese units, got {:?}",
+            zh_intervals
+        );
     }
 }

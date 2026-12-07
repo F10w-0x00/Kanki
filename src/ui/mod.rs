@@ -23,7 +23,7 @@ use crate::anki::sync::{
     spawn_collection_sync_with_notify, spawn_login_with_notify, LoginOutcome, SyncMode,
     SyncOutcome,
 };
-use crate::anki::{AdvanceResult, AnkiService};
+use crate::anki::{AdvanceResult, AnkiService, LeechNotice};
 use crate::config::{
     path_to_file_uri, resolve_views_dir, validate_system_clock, AppConfig, MAX_FONT_SIZE_PX,
     MIN_FONT_SIZE_PX,
@@ -53,6 +53,7 @@ const RESP_BURY: i32 = 1;
 const RESP_SUSPEND: i32 = 2;
 const RESP_REFRESH: i32 = 3;
 const RESP_SETTINGS: i32 = 4;
+const RESP_UNBURY: i32 = 5;
 const RESP_FULL_DOWNLOAD: i32 = 10;
 const RESP_FULL_UPLOAD: i32 = 11;
 const RESP_CANCEL_SYNC: i32 = 20;
@@ -150,6 +151,7 @@ pub fn run_application() {
     let clock_err = validate_system_clock(std::time::SystemTime::now()).err();
     let (col_path, media_path, media_db_path) = config.get_resolved_collection_paths();
     let mut anki = AnkiService::new();
+    anki.set_ui_lang(config.language);
 
     println!("[HOST] Collection path: {:?}", col_path);
     if let Some(ref err) = clock_err {
@@ -216,6 +218,7 @@ pub fn run_application() {
         );
 
         let review_view = ReviewView::new(
+            config.language,
             &card_uri,
             on_review_top_expose,
             on_review_top_press,
@@ -455,6 +458,7 @@ fn apply_advance_result(res: AdvanceResult) {
                 app.review_view.page_total = 1;
                 app.review_view.active_card_id = Some(shown_card_id);
                 app.review_view.prefetched_card_id = prefetch_next.as_ref().map(|c| c.card_id);
+                app.review_view.has_buried_in_deck = false;
 
                 unsafe {
                     app.review_view.timer.start_front(on_focus_timer_tick);
@@ -491,6 +495,7 @@ fn apply_advance_result(res: AdvanceResult) {
                 app.review_view.page_total = 1;
                 app.review_view.active_card_id = Some(current.card_id);
                 app.review_view.prefetched_card_id = next.as_ref().map(|c| c.card_id);
+                app.review_view.has_buried_in_deck = false;
 
                 unsafe {
                     app.review_view.timer.start_front(on_focus_timer_tick);
@@ -515,6 +520,9 @@ fn apply_advance_result(res: AdvanceResult) {
                 studied_today,
                 can_undo,
                 deck_name,
+                learn_remaining,
+                secs_until_next_learn,
+                has_buried,
             } => {
                 app.review_view.stage = ReviewStage::Finished;
                 app.review_view.deck_name = deck_name;
@@ -523,14 +531,27 @@ fn apply_advance_result(res: AdvanceResult) {
                 app.review_view.page_total = 1;
                 app.review_view.active_card_id = None;
                 app.review_view.prefetched_card_id = None;
+                app.review_view.has_buried_in_deck = has_buried;
 
                 unsafe {
                     app.review_view.timer.hide();
                     app.review_view.queue_redraw_bars();
                 }
 
-                let fallback_msg = app.config.language.studied_today_fallback();
-                let raw_msg_json = serde_json::to_string(&studied_today).unwrap_or_else(|_| {
+                let lang = app.config.language;
+                let mut finished_msg = studied_today;
+                if learn_remaining > 0 && secs_until_next_learn < 86_400 {
+                    let wait_mins = secs_until_next_learn.div_ceil(60).max(1);
+                    finished_msg.push('\n');
+                    finished_msg.push_str(&lang.deck_finished_next_learn(wait_mins));
+                }
+                if has_buried {
+                    finished_msg.push('\n');
+                    finished_msg.push_str(lang.deck_finished_buried_hint());
+                }
+
+                let fallback_msg = lang.studied_today_fallback();
+                let raw_msg_json = serde_json::to_string(&finished_msg).unwrap_or_else(|_| {
                     serde_json::to_string(fallback_msg).unwrap_or_else(|_| "\"\"".to_string())
                 });
                 let msg_json = js_safe_json(&raw_msg_json);
@@ -625,8 +646,44 @@ fn handle_deck_action(action: DeckAction) {
             });
 
             match result {
-                Some(Ok(AdvanceResult::DeckFinished { .. })) => {
-                    show_deck_banner(lang.banner_deck_done(), Some(3000));
+                Some(Ok(AdvanceResult::DeckFinished {
+                    learn_remaining,
+                    secs_until_next_learn,
+                    has_buried,
+                    ..
+                })) => {
+                    if has_buried {
+                        let win = with_app_ref(|app| app.window);
+                        if let Some(win) = win {
+                            let picked = unsafe {
+                                run_choice_dialog(
+                                    win,
+                                    lang,
+                                    lang.dialog_unbury_title(),
+                                    lang.dialog_unbury_body(),
+                                    &[
+                                        (lang.btn_unbury_now(), RESP_UNBURY),
+                                        (lang.btn_cancel(), RESP_CANCEL),
+                                    ],
+                                )
+                            };
+                            if picked == RESP_UNBURY {
+                                match with_app(|app| app.anki.unbury_current_deck()) {
+                                    Some(Ok(adv)) => apply_advance_result(adv),
+                                    Some(Err(e)) => show_deck_banner(&e, Some(4000)),
+                                    None => {}
+                                }
+                            } else {
+                                show_deck_banner(lang.banner_deck_done(), Some(3000));
+                            }
+                        }
+                    } else if learn_remaining > 0 && secs_until_next_learn < 86_400 {
+                        let wait_mins = secs_until_next_learn.div_ceil(60).max(1);
+                        let msg = lang.deck_finished_next_learn(wait_mins);
+                        show_deck_banner(&msg, Some(4000));
+                    } else {
+                        show_deck_banner(lang.banner_deck_done(), Some(3000));
+                    }
                 }
                 Some(Ok(adv)) => {
                     apply_advance_result(adv);
@@ -710,16 +767,26 @@ fn handle_review_action(action: ReviewAction) {
                 app.debouncer.record_transition();
                 let res = app.anki.rate_card(cid, rating, prefetched);
                 let recovered = app.anki.take_rate_recovered();
-                Some((res, recovered, lang))
+                let leech = app.anki.take_leech_notice();
+                Some((res, recovered, leech, lang))
             })
             .flatten();
 
-            if let Some((res, recovered, lang)) = outcome {
+            if let Some((res, recovered, leech, lang)) = outcome {
                 match res {
                     Ok(adv) => {
                         apply_advance_result(adv);
                         if recovered {
                             show_review_notice(lang.notice_card_refreshed(), 4000);
+                        } else if let Some(notice) = leech {
+                            match notice {
+                                LeechNotice::Suspended => {
+                                    show_review_notice(lang.notice_leech_suspended(), 5000);
+                                }
+                                LeechNotice::TaggedOnly => {
+                                    show_review_notice(lang.notice_leech_tagged(), 4500);
+                                }
+                            }
                         }
                     }
                     Err(e) => {
@@ -738,40 +805,73 @@ fn handle_review_action(action: ReviewAction) {
             }
         }
         ReviewAction::OpenMenu => {
-            let ctx = with_app_ref(|app| (app.window, app.config.language));
-            if let Some((win, lang)) = ctx {
+            let ctx = with_app(|app| {
+                app.anki.pause_card_timer();
+                (
+                    app.window,
+                    app.config.language,
+                    app.review_view.active_card_id.is_some(),
+                    app.review_view.has_buried_in_deck,
+                )
+            });
+            if let Some((win, lang, has_active, has_buried)) = ctx {
+                let mut choices: Vec<(&str, i32)> = Vec::new();
+                if has_active {
+                    choices.push((lang.menu_bury(), RESP_BURY));
+                    choices.push((lang.menu_suspend(), RESP_SUSPEND));
+                }
+                if has_buried {
+                    choices.push((lang.menu_unbury_deck(), RESP_UNBURY));
+                }
+                choices.push((lang.menu_refresh(), RESP_REFRESH));
+                choices.push((lang.menu_settings(), RESP_SETTINGS));
+                choices.push((lang.btn_cancel(), RESP_CANCEL));
+
                 let choice = unsafe {
                     run_choice_dialog(
                         win,
                         lang,
                         lang.menu_title(),
                         lang.menu_subtitle(),
-                        &[
-                            (lang.menu_bury(), RESP_BURY),
-                            (lang.menu_suspend(), RESP_SUSPEND),
-                            (lang.menu_refresh(), RESP_REFRESH),
-                            (lang.menu_settings(), RESP_SETTINGS),
-                            (lang.btn_cancel(), RESP_CANCEL),
-                        ],
+                        &choices,
                     )
                 };
                 match choice {
                     RESP_BURY => match with_app(|app| app.anki.bury_current()) {
                         Some(Ok(adv)) => apply_advance_result(adv),
-                        Some(Err(e)) => eprintln!("[ANKI] bury_current error: {}", e),
+                        Some(Err(e)) => {
+                            eprintln!("[ANKI] bury_current error: {}", e);
+                            with_app(|app| app.anki.resume_card_timer());
+                        }
                         None => {}
                     },
                     RESP_SUSPEND => match with_app(|app| app.anki.suspend_current()) {
                         Some(Ok(adv)) => apply_advance_result(adv),
-                        Some(Err(e)) => eprintln!("[ANKI] suspend_current error: {}", e),
+                        Some(Err(e)) => {
+                            eprintln!("[ANKI] suspend_current error: {}", e);
+                            with_app(|app| app.anki.resume_card_timer());
+                        }
                         None => {}
                     },
-                    RESP_REFRESH => schedule_clean_refresh(450),
+                    RESP_UNBURY => match with_app(|app| app.anki.unbury_current_deck()) {
+                        Some(Ok(adv)) => apply_advance_result(adv),
+                        Some(Err(e)) => {
+                            eprintln!("[ANKI] unbury_current_deck error: {}", e);
+                            with_app(|app| app.anki.resume_card_timer());
+                        }
+                        None => {}
+                    },
+                    RESP_REFRESH => {
+                        with_app(|app| app.anki.resume_card_timer());
+                        schedule_clean_refresh(450);
+                    }
                     RESP_SETTINGS => {
                         with_app(|app| unsafe { app.review_view.timer.hide() });
                         open_settings_page(PAGE_REVIEW, None);
                     }
-                    _ => {}
+                    _ => {
+                        with_app(|app| app.anki.resume_card_timer());
+                    }
                 }
             }
         }
@@ -1236,6 +1336,7 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
             DeviceLifecycleEvent::SuspendStorage => {
                 with_app(|app| {
                     app.review_view.timer.hide();
+                    app.anki.pause_card_timer();
                     if app.anki.is_open() {
                         println!(
                             "[LIFECYCLE] Suspending storage (sleep/USB): checkpointing & closing DB..."
@@ -1754,16 +1855,39 @@ unsafe extern "C" fn on_settings_top_release(
         eink::close_keyboard();
         let nav = with_app(|app| {
             let ret = app.settings_return_page;
+            let mut refresh_adv = None;
             if ret == PAGE_DECKS {
                 app.deck_view.queue_redraw_all();
-            } else if ret == PAGE_REVIEW && app.review_view.stage == ReviewStage::Unflipped {
-                app.review_view.timer.start_front(on_focus_timer_tick);
+            } else if ret == PAGE_REVIEW {
+                if app.anki.is_open()
+                    && app.review_view.active_card_id.is_some()
+                    && app.anki.active_card_id().is_none()
+                {
+                    match app.anki.refresh_current_immediate() {
+                        Ok(adv) => refresh_adv = Some(adv),
+                        Err(e) => {
+                            eprintln!(
+                                "[ANKI] Warning: failed to refresh review card after settings: {}",
+                                e
+                            );
+                        }
+                    }
+                } else {
+                    app.anki.resume_card_timer();
+                    if app.review_view.stage == ReviewStage::Unflipped {
+                        app.review_view.timer.start_front(on_focus_timer_tick);
+                    }
+                }
             }
-            (app.window, app.notebook, ret)
+            (app.window, app.notebook, ret, refresh_adv)
         });
-        if let Some((window, notebook, ret)) = nav {
+        if let Some((window, notebook, ret, refresh_adv)) = nav {
             gtk_window_set_focus(window, ptr::null_mut());
-            gtk_notebook_set_current_page(notebook, ret);
+            if let Some(adv) = refresh_adv {
+                apply_advance_result(adv);
+            } else {
+                gtk_notebook_set_current_page(notebook, ret);
+            }
         }
         schedule_clean_refresh(450);
     }
@@ -1925,7 +2049,21 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 if app.config.language == new_lang {
                     return (app.window, false);
                 }
+                let old_default_title = app.config.language.review_default_title();
                 app.config.language = new_lang;
+                if app.review_view.deck_name == old_default_title {
+                    app.review_view.deck_name = new_lang.review_default_title().to_string();
+                }
+                app.anki.set_ui_lang(new_lang);
+                if app.anki.is_open() {
+                    if let Ok(data) = app.anki.get_deck_list_data() {
+                        app.deck_view.state.set_data(
+                            data.decks,
+                            data.total_due,
+                            data.studied_today,
+                        );
+                    }
+                }
                 let save_status = match app.config.save() {
                     Ok(()) => None,
                     Err(e) => {

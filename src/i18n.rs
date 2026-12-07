@@ -590,6 +590,69 @@ impl UiLang {
             Self::Zh => "登录成功！Token 已保存，返回牌组后可点击同步。",
         }
     }
+
+    pub fn notice_leech_tagged(self) -> &'static str {
+        match self {
+            Self::En => "Leech detected — tagged 'leech'.",
+            Self::Zh => "检测到难点卡，已标记 leech 标签。",
+        }
+    }
+
+    pub fn notice_leech_suspended(self) -> &'static str {
+        match self {
+            Self::En => "Leech detected — card suspended.",
+            Self::Zh => "检测到难点卡，已自动暂停该卡片。",
+        }
+    }
+
+    pub fn menu_unbury_deck(self) -> &'static str {
+        match self {
+            Self::En => "Unbury Buried Cards in Deck",
+            Self::Zh => "取消搁置本牌组卡片",
+        }
+    }
+
+    pub fn deck_finished_next_learn(self, mins: u32) -> String {
+        let m = mins.max(1);
+        match self {
+            Self::En => {
+                if m == 1 {
+                    "Next learning card is due in about 1 minute.".to_string()
+                } else {
+                    format!("Next learning card is due in about {} minutes.", m)
+                }
+            }
+            Self::Zh => format!("下一张学习中卡片约在 {} 分钟后到期。", m),
+        }
+    }
+
+    pub fn deck_finished_buried_hint(self) -> &'static str {
+        match self {
+            Self::En => "Buried cards remain in this deck (open ··· menu to unbury).",
+            Self::Zh => "本牌组仍有搁置卡片（点击右上角 ··· 可取消搁置）。",
+        }
+    }
+
+    pub fn dialog_unbury_title(self) -> &'static str {
+        match self {
+            Self::En => "Buried Cards Remaining",
+            Self::Zh => "牌组中有搁置卡片",
+        }
+    }
+
+    pub fn dialog_unbury_body(self) -> &'static str {
+        match self {
+            Self::En => "No due cards remain right now, but this deck still has buried cards. Unbury them to study now?",
+            Self::Zh => "当前已无待复习卡片，但该牌组中仍有被搁置的卡片。是否立即取消搁置并继续学习？",
+        }
+    }
+
+    pub fn btn_unbury_now(self) -> &'static str {
+        match self {
+            Self::En => "Unbury & Study Now",
+            Self::Zh => "取消搁置并立即学习",
+        }
+    }
 }
 
 #[cfg(test)]

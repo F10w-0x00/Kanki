@@ -80,6 +80,7 @@ pub struct ReviewView {
     pub active_card_id: Option<i64>,
     pub prefetched_card_id: Option<i64>,
     pub card_engine_ready: bool,
+    pub has_buried_in_deck: bool,
     pub notice: Option<String>,
 
     top_pressed: TopPress,
@@ -90,6 +91,7 @@ pub struct ReviewView {
 impl ReviewView {
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn new(
+        lang: UiLang,
         card_uri: &str,
         top_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
         top_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
@@ -212,7 +214,7 @@ impl ReviewView {
             webview,
             bottom_area,
             stage: ReviewStage::Unflipped,
-            deck_name: "Review".to_string(),
+            deck_name: lang.review_default_title().to_string(),
             counts: QueueCounts {
                 new: 0,
                 learn: 0,
@@ -226,6 +228,7 @@ impl ReviewView {
             active_card_id: None,
             prefetched_card_id: None,
             card_engine_ready: false,
+            has_buried_in_deck: false,
             notice: None,
             top_pressed: TopPress::None,
             bottom_pressed: BottomPress::None,

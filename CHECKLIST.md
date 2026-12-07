@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 3 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 4 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **20** | **20 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **21** | **21 / 39** |
 
 ---
 
@@ -221,7 +221,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `views/card.html`, `views/card.css`, `views/card.js`
   - **Acceptance Criteria**: `tools/test_card_engine.js` asserts CJK Ext B (`𠀀`), `$5 to $10` currency strings, `[Image]` placeholder, and wide `<table>`/`<pre>` render without data loss or overflow; `tools/check_es5.js` passes.
 
-- [ ] **P1-13: Restore SRS fidelity (`TZ` propagation, deck-preset answer cap, leech toast, `congrats_info()`, `rslib` locale)**
+- [x] **P1-13: Restore SRS fidelity (`TZ` propagation, deck-preset answer cap, leech toast, `congrats_info()`, `rslib` locale)**
   - **Scope**: Propagate Kindle's active timezone into `TZ` inside `kanki.sh` (reading `/var/local/system/tz` / `/etc/localtime`) so `chrono::Local` matches desktop Anki's 4 AM rollover. Remove hardcoded `.min(60_000)` and `u128 as u32` pre-clamp truncation in `rate_card()` (`src/anki/mod.rs:278-281`), passing `.min(u32::MAX as u128) as u32` so `rslib`'s `cap_answer_secs` enforces each deck preset's true limit, and pause elapsed tracking while in Settings/Menu. Detect `new_state.leeched()` in `rate_card()` and surface a clear E-Ink banner/toast (tagged vs suspended). Call `col.congrats_info()` on `DeckFinished` to show pending intraday learning wait time and an "Unbury" action if buried cards exist. Initialize cached `anki_i18n::I18n` with active `UiLang` (`en` / `zh-CN`) so `studied_today()` and interval labels match the selected UI language (and wire unused `i18n::review_default_title()`).
   - **Targets**: `src/anki/mod.rs`, `src/ui/mod.rs`, `src/i18n.rs`, `tools/deploy_to_kindle.py`
   - **Acceptance Criteria**: Unit tests verify >60s answer times respect a 120s deck preset cap, leech flag is returned on threshold lapse, `congrats_info()` reports pending learning wait seconds, and `zh-CN` `I18n` formats `studied_today()`/intervals in Chinese.
