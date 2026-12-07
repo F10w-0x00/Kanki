@@ -1,5 +1,6 @@
 //! Thin GTK+ 2.24 / GDK 2.24 / GLib 2.0 C-FFI bindings (exact 32-bit ARM EABI struct layouts)
-use std::ffi::{c_char, c_double, c_int, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_double, c_int, c_uint, c_ulong, c_void, CString};
+use std::ptr;
 
 pub type gpointer = *mut c_void;
 pub type gboolean = c_int;
@@ -243,4 +244,21 @@ extern "C" {
     ) -> *mut GtkWidget;
     pub fn gtk_dialog_run(dialog: *mut GtkWidget) -> c_int;
     pub fn gtk_dialog_response(dialog: *mut GtkWidget, response_id: c_int);
+}
+
+/// Unified GObject/GTK2 signal connector replacing repetitive `g_signal_connect_data` boilerplate.
+///
+/// # Safety
+/// `widget` must be a valid GObject/GtkWidget pointer and `handler` must be a valid
+/// `extern "C"` callback pointer matching the signature of `sig_name`.
+pub unsafe fn connect_signal(widget: *mut GtkWidget, sig_name: &str, handler: usize) -> gulong {
+    let sig = CString::new(sig_name).expect("GTK signal name must not contain interior NUL");
+    g_signal_connect_data(
+        widget as gpointer,
+        sig.as_ptr(),
+        Some(std::mem::transmute::<usize, unsafe extern "C" fn()>(handler)),
+        ptr::null_mut(),
+        None,
+        0,
+    )
 }

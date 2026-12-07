@@ -4,7 +4,6 @@
 //! - Renders ALL action / font-size / language controls in pure-white PangoCairo (zero gray
 //!   GTK2 button theme dithering, zero synthetic fake-bold blur on 300 PPI Carta E-ink!).
 use std::ffi::{CStr, CString};
-use std::ptr;
 
 use crate::config::AppConfig;
 use crate::ffi::cairo::*;
@@ -108,9 +107,9 @@ impl SettingsView {
         let top_area = gtk_drawing_area_new();
         gtk_widget_set_size_request(top_area, SCREEN_W, TOP_BAR_H);
         gtk_widget_add_events(top_area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
-        connect_raw(top_area, "expose-event", top_expose as usize);
-        connect_raw(top_area, "button-press-event", top_press as usize);
-        connect_raw(top_area, "button-release-event", top_release as usize);
+        connect_signal(top_area, "expose-event", top_expose as usize);
+        connect_signal(top_area, "button-press-event", top_press as usize);
+        connect_signal(top_area, "button-release-event", top_release as usize);
         gtk_box_pack_start(root, top_area, FALSE, FALSE, 0);
 
         // Clickable white background wrapper so tapping blank Settings space clears focus & dismisses OSK
@@ -118,7 +117,7 @@ impl SettingsView {
         gtk_event_box_set_visible_window(bg_box, TRUE);
         gtk_widget_modify_bg(bg_box, GTK_STATE_NORMAL, &white);
         gtk_widget_add_events(bg_box, GDK_BUTTON_PRESS_MASK);
-        connect_raw(bg_box, "button-press-event", bg_press as usize);
+        connect_signal(bg_box, "button-press-event", bg_press as usize);
 
         // Upper-screen native GtkEntry form (keeps all 3 inputs well above bottom ~520px LIPC keyboard)
         let form = gtk_vbox_new(FALSE, 14);
@@ -161,9 +160,9 @@ impl SettingsView {
             controls_area,
             GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK,
         );
-        connect_raw(controls_area, "expose-event", ctrl_expose as usize);
-        connect_raw(controls_area, "button-press-event", ctrl_press as usize);
-        connect_raw(controls_area, "button-release-event", ctrl_release as usize);
+        connect_signal(controls_area, "expose-event", ctrl_expose as usize);
+        connect_signal(controls_area, "button-press-event", ctrl_press as usize);
+        connect_signal(controls_area, "button-release-event", ctrl_release as usize);
         gtk_box_pack_start(form, controls_area, FALSE, FALSE, 10);
 
         pango_font_description_free(f_label);
@@ -528,9 +527,9 @@ unsafe fn make_entry(
     gtk_widget_set_size_request(e, -1, 60);
     gtk_widget_modify_font(e, font as *mut std::ffi::c_void);
     gtk_entry_set_visibility(e, if visible { TRUE } else { FALSE });
-    connect_raw(e, "focus-in-event", focus_in as usize);
-    connect_raw(e, "focus-out-event", focus_out as usize);
-    connect_raw(e, "activate", activate as usize);
+    connect_signal(e, "focus-in-event", focus_in as usize);
+    connect_signal(e, "focus-out-event", focus_out as usize);
+    connect_signal(e, "activate", activate as usize);
     e
 }
 
@@ -552,16 +551,4 @@ pub unsafe fn get_entry_text(entry: *mut GtkWidget) -> String {
         return String::new();
     }
     CStr::from_ptr(ptr).to_string_lossy().into_owned()
-}
-
-unsafe fn connect_raw(widget: *mut GtkWidget, sig_name: &str, handler: usize) {
-    let sig = CString::new(sig_name).unwrap();
-    g_signal_connect_data(
-        widget as gpointer,
-        sig.as_ptr(),
-        Some(std::mem::transmute(handler)),
-        ptr::null_mut(),
-        None,
-        0,
-    );
 }

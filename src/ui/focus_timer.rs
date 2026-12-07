@@ -4,7 +4,6 @@
 //! - Pauses/resumes across Menu & Settings preserving exact remaining seconds
 //! - Monotonic black->white clockwise sweep; at 0s renders clean EMPTY hollow ring (no dot)
 use std::f64::consts::PI;
-use std::ffi::CString;
 use std::ptr;
 
 use crate::ffi::cairo::*;
@@ -24,15 +23,7 @@ impl FocusTimerWidget {
     ) -> Self {
         let da = gtk_drawing_area_new();
         gtk_widget_set_size_request(da, TIMER_SIZE, TIMER_SIZE);
-        let sig = CString::new("expose-event").unwrap();
-        g_signal_connect_data(
-            da as gpointer,
-            sig.as_ptr(),
-            Some(std::mem::transmute(expose_cb as usize)),
-            ptr::null_mut(),
-            None,
-            0,
-        );
+        connect_signal(da, "expose-event", expose_cb as usize);
 
         Self {
             drawing_area: da,

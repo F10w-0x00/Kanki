@@ -131,9 +131,9 @@ impl ReviewView {
         let top_area = gtk_drawing_area_new();
         gtk_widget_set_size_request(top_area, TOP_AREA_W, TOP_BAR_H);
         gtk_widget_add_events(top_area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
-        connect_event(top_area, "expose-event", top_expose as usize);
-        connect_event(top_area, "button-press-event", top_press as usize);
-        connect_event(top_area, "button-release-event", top_release as usize);
+        connect_signal(top_area, "expose-event", top_expose as usize);
+        connect_signal(top_area, "button-press-event", top_press as usize);
+        connect_signal(top_area, "button-release-event", top_release as usize);
 
         let timer = FocusTimerWidget::new(timer_expose);
         let timer_wrap = gtk_vbox_new(FALSE, 0);
@@ -195,10 +195,10 @@ impl ReviewView {
             webview,
             GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK,
         );
-        connect_event(webview, "notify::title", title_notify as usize);
-        connect_event(webview, "button-press-event", wv_press as usize);
-        connect_event(webview, "motion-notify-event", wv_motion as usize);
-        connect_event(webview, "button-release-event", wv_release as usize);
+        connect_signal(webview, "notify::title", title_notify as usize);
+        connect_signal(webview, "button-press-event", wv_press as usize);
+        connect_signal(webview, "motion-notify-event", wv_motion as usize);
+        connect_signal(webview, "button-release-event", wv_release as usize);
 
         // Defer `webkit_web_view_load_uri(card.html)` until after the first Deck Browser
         // expose (`ensure_card_canvas_loaded`) so cold start renders Decks immediately.
@@ -207,9 +207,9 @@ impl ReviewView {
         let bottom_area = gtk_drawing_area_new();
         gtk_widget_set_size_request(bottom_area, SCREEN_W, BOTTOM_BAR_H);
         gtk_widget_add_events(bottom_area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
-        connect_event(bottom_area, "expose-event", bot_expose as usize);
-        connect_event(bottom_area, "button-press-event", bot_press as usize);
-        connect_event(bottom_area, "button-release-event", bot_release as usize);
+        connect_signal(bottom_area, "expose-event", bot_expose as usize);
+        connect_signal(bottom_area, "button-press-event", bot_press as usize);
+        connect_signal(bottom_area, "button-release-event", bot_release as usize);
 
         gtk_box_pack_start(root, top_hbox, FALSE, FALSE, 0);
         gtk_box_pack_start(root, webview, TRUE, TRUE, 0);
@@ -672,16 +672,4 @@ pub unsafe fn exec_card_script(webview: *mut GtkWidget, script: &str) {
             );
         }
     }
-}
-
-unsafe fn connect_event(widget: *mut GtkWidget, sig_name: &str, handler: usize) {
-    let sig = CString::new(sig_name).unwrap();
-    g_signal_connect_data(
-        widget as gpointer,
-        sig.as_ptr(),
-        Some(std::mem::transmute(handler)),
-        ptr::null_mut(),
-        None,
-        0,
-    );
 }

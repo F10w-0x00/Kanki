@@ -377,7 +377,7 @@ vm.runInContext(safeHostScript, env.sandbox);
 assert.strictEqual(env.engine.getState().activeCardId, 401);
 console.log('[PASS] Test 10: Escaped Host->WebView JSON with U+2028/U+2029 and </script> parses & runs cleanly under strict ES5.');
 
-// Test 11: MathJax single-pass config disables FastPreview, AssistiveMML, and menus in card.html & card.js
+// Test 11: Single canonical MathJax config in card.html disables FastPreview, AssistiveMML, and menus (no duplicate in card.js)
 var cardHtmlCode = fs.readFileSync(path.join(repoRoot, 'views', 'card.html'), 'utf8');
 assert.ok(cardHtmlCode.indexOf('showMathMenu: false') !== -1, 'card.html must disable showMathMenu');
 assert.ok(cardHtmlCode.indexOf('showMathMenuMSIE: false') !== -1, 'card.html must disable showMathMenuMSIE');
@@ -386,7 +386,9 @@ assert.ok(cardHtmlCode.indexOf('assistiveMML: false') !== -1, 'card.html must di
 assert.ok(cardHtmlCode.indexOf('"fast-preview": { disabled: true }') !== -1, 'card.html must disable fast-preview extension');
 assert.ok(cardHtmlCode.indexOf('AssistiveMML: { disabled: true }') !== -1, 'card.html must disable AssistiveMML extension');
 assert.ok(cardHtmlCode.indexOf('mathjax/MathJax.js?config=TeX-AMS_HTML') !== -1, 'card.html must keep ?config=TeX-AMS_HTML');
-console.log('[PASS] Test 11: Single-pass MathJax config disables FastPreview, AssistiveMML, and interactive menus.');
+assert.strictEqual(cardJsCode.indexOf('showMathMenu'), -1, 'card.js must not duplicate canonical MathJax.Hub.Config from card.html');
+assert.strictEqual(cardJsCode.indexOf('inlineMath'), -1, 'card.js must not duplicate tex2jax config from card.html');
+console.log('[PASS] Test 11: Single canonical MathJax config in card.html disables FastPreview, AssistiveMML, and interactive menus.');
 
 // Test 12: jax.Remove() runs before every slot reuse and resetForExit() clears all 4 slots & timers
 var jaxEnv = createMockEnv();

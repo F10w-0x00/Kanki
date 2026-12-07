@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **31** | **31 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 1 | In Progress |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **32** | **32 / 39** |
 
 ---
 
@@ -230,7 +230,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
 
 ## Tier P2: Architecture Decomposition, Build Hardening & Maintainability/DX
 
-- [ ] **P2-1: Decompose `src/ui/mod.rs`, deduplicate FFI signals & prune dead MathJax files**
+- [x] **P2-1: Decompose `src/ui/mod.rs`, deduplicate FFI signals & prune dead MathJax files**
   - **Scope**: Extract `src/ui/dialog.rs` (`ChoiceDialogState`, wrapped layout calculation, modal lifecycle) and `src/ui/bridge.rs` (`KA:` title parser, monotonic token dedup, ES5-safe JS payload encoder) out of 1,582-LOC `src/ui/mod.rs`. Extract a single `ffi::gtk::connect_signal()` helper replacing all 5 duplicated `g_signal_connect_data` blocks. Consolidate duplicate `MathJax.Hub.Config` blocks (`card.html` + `card.js`) into one canonical config, prune ~116 KB of dead desktop/IE6 MathJax files (`config/default.js`, `extensions/{MathMenu,MathEvents,MathZoom,toMathML,fast-preview}.js`, `jax/output/HTML-CSS/fonts/TeX/{WinIE6,WinChrome}/`), and optionally strip `TeX-AMS_HTML.js` into a lean `config/Kanki_HTML.js`.
   - **Targets**: `src/ui/{mod,dialog,bridge,deck_view,review_view,settings_view,focus_timer}.rs`, `src/ffi/gtk.rs`, `views/{card.html,card.js,mathjax/}`
   - **Acceptance Criteria**: `src/ui/mod.rs` drops below 900 LOC; `tools/test_mathjax_bundle.js` and `tools/check_es5.js` pass with pruned bundle; `views/mathjax/` shrinks by >= 100 KB.

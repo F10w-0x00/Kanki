@@ -535,7 +535,7 @@
         }
     }
 
-    // 7. MathJax 2.7.9 Ready Hook (attaches to preloaded MathJax in card.html or loads dynamically)
+    // 7. MathJax 2.7.9 Ready Hook (attaches to the single canonical MathJax config in card.html)
     function flushMathJaxWaiters() {
         mathJaxLoaded = true;
         mathJaxLoading = false;
@@ -565,54 +565,12 @@
         if (mathJaxLoading) return;
         mathJaxLoading = true;
 
-        window.MathJax = {
-            showProcessingMessages: false,
-            messageStyle: 'none',
-            skipStartupTypeset: true,
-            showMathMenu: false,
-            showMathMenuMSIE: false,
-            menuSettings: {
-                zoom: 'None',
-                assistiveMML: false,
-                FastPreview: false,
-                inTabOrder: false,
-                collapsible: false,
-                autocollapse: false,
-                explorer: false
-            },
-            'fast-preview': { disabled: true },
-            AssistiveMML: { disabled: true },
-            MathEvents: { hover: 0 },
-            MathMenu: { showRenderer: false, showContext: false, showLocale: false },
-            MathZoom: { styles: {} },
-            extensions: ['tex2jax.js'],
-            jax: ['input/TeX', 'output/HTML-CSS'],
-            tex2jax: {
-                inlineMath: [['\\(', '\\)']],
-                displayMath: [['$$', '$$'], ['\\[', '\\]']],
-                processEscapes: true
-            },
-            TeX: {
-                mhchem: { legacy: false },
-                extensions: [
-                    'AMSmath.js', 'AMSsymbols.js', 'mhchem.js', 'extpfeil.js',
-                    'color.js', 'bbox.js', 'cancel.js', 'enclose.js',
-                    'newcommand.js', 'noErrors.js', 'noUndefined.js'
-                ]
-            },
-            'HTML-CSS': {
-                scale: 105,
-                availableFonts: ['TeX'],
-                preferredFont: 'TeX',
-                webFont: 'TeX',
-                imageFont: null,
-                matchFontHeight: false,
-                linebreaks: { automatic: false }
-            },
-            AuthorInit: function () {
-                mathJaxHooked = true;
-                window.MathJax.Hub.Register.StartupHook('End', flushMathJaxWaiters);
-            }
+        // Fallback dynamic loader only when card.js is invoked outside card.html:
+        // attaches the startup hook without duplicating card.html's canonical MathJax.Hub.Config.
+        window.MathJax = window.MathJax || {};
+        window.MathJax.AuthorInit = function () {
+            mathJaxHooked = true;
+            window.MathJax.Hub.Register.StartupHook('End', flushMathJaxWaiters);
         };
 
         var script = document.createElement('script');

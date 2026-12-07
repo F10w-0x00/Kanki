@@ -477,15 +477,3 @@ pub unsafe fn draw_text_right_for(
 
     g_object_unref(layout as *mut c_void);
 }
-
-/// Draw right-aligned text vertically centered inside `r`.
-pub unsafe fn draw_text_right(
-    cr: *mut cairo_t,
-    r: Rect,
-    text: &str,
-    px: f64,
-    bold: bool,
-    gray: f64,
-) {
-    draw_text_right_for(cr, r, text, ui_font_family(), px, bold, gray);
-}

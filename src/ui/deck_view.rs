@@ -2,9 +2,6 @@
 //! - Centered 960px paper-book column, 10 generous rows/page, zero scrollbars, zero ghosting
 //! - All subdecks auto-expanded by default (optional chevron tap to collapse/expand)
 //! - Supports both footer pagination buttons and swipe gestures (Up/Down or Left/Right)
-use std::ffi::CString;
-use std::ptr;
-
 use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::i18n::UiLang;
@@ -482,32 +479,8 @@ unsafe fn make_interactive_area(
     gtk_widget_set_size_request(da, w, h);
     gtk_widget_add_events(da, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
 
-    let sig_exp = CString::new("expose-event").unwrap();
-    g_signal_connect_data(
-        da as gpointer,
-        sig_exp.as_ptr(),
-        Some(std::mem::transmute(expose_cb as usize)),
-        ptr::null_mut(),
-        None,
-        0,
-    );
-    let sig_p = CString::new("button-press-event").unwrap();
-    g_signal_connect_data(
-        da as gpointer,
-        sig_p.as_ptr(),
-        Some(std::mem::transmute(press_cb as usize)),
-        ptr::null_mut(),
-        None,
-        0,
-    );
-    let sig_r = CString::new("button-release-event").unwrap();
-    g_signal_connect_data(
-        da as gpointer,
-        sig_r.as_ptr(),
-        Some(std::mem::transmute(release_cb as usize)),
-        ptr::null_mut(),
-        None,
-        0,
-    );
+    connect_signal(da, "expose-event", expose_cb as usize);
+    connect_signal(da, "button-press-event", press_cb as usize);
+    connect_signal(da, "button-release-event", release_cb as usize);
     da
 }
