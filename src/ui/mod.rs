@@ -20,7 +20,8 @@ use std::thread::JoinHandle;
 use anki::scheduler::answering::Rating;
 
 use crate::anki::sync::{
-    spawn_collection_sync, spawn_login, LoginOutcome, SyncMode, SyncOutcome,
+    spawn_collection_sync_with_notify, spawn_login_with_notify, LoginOutcome, SyncMode,
+    SyncOutcome,
 };
 use crate::anki::{AdvanceResult, AnkiService};
 use crate::config::{
@@ -143,6 +144,7 @@ pub fn run_application() {
     if let Err(e) = crate::posix::install_sigchld_auto_reap() {
         eprintln!("[HOST] Warning: {}", e);
     }
+    ensure_sqlite_tmpdir_exists();
 
     let config = AppConfig::load();
     let clock_err = validate_system_clock(std::time::SystemTime::now()).err();
@@ -810,7 +812,7 @@ fn start_collection_sync(mode: SyncMode) {
         let _ = std::fs::create_dir_all(&media_dir);
         app.anki.close_collection();
 
-        let worker = spawn_collection_sync(
+        let worker = spawn_collection_sync_with_notify(
             col_path,
             media_dir,
             media_db,
@@ -818,13 +820,13 @@ fn start_collection_sync(mode: SyncMode) {
             app.config.effective_sync_server(),
             mode,
             lang,
+            || unsafe {
+                g_idle_add(on_sync_done_idle, ptr::null_mut());
+            },
         );
         app.sync_rx = Some(worker.rx);
         app.sync_cancel = Some(worker.cancel);
         app.sync_join = worker.join;
-        unsafe {
-            g_timeout_add(120, on_sync_poll, ptr::null_mut());
-        }
         Ok(lang)
     });
 
@@ -1121,6 +1123,38 @@ fn push_lifecycle_event(ev: DeviceLifecycleEvent) {
     }
 }
 
+fn ensure_sqlite_tmpdir_exists() {
+    if let Ok(dir) = std::env::var("SQLITE_TMPDIR") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() && trimmed != "/" && trimmed != "/tmp" {
+            if let Err(e) = std::fs::create_dir_all(trimmed) {
+                eprintln!("[HOST] Warning: failed to create SQLITE_TMPDIR {:?}: {}", trimmed, e);
+            }
+        }
+    }
+}
+
+fn cleanup_sqlite_tmpdir() {
+    if let Ok(dir) = std::env::var("SQLITE_TMPDIR") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() && trimmed != "/" && trimmed != "/tmp" {
+            let path = std::path::Path::new(trimmed);
+            if path.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(path) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_dir() {
+                            let _ = std::fs::remove_dir_all(&p);
+                        } else {
+                            let _ = std::fs::remove_file(&p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn shutdown_cleanly() {
     if SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
         return;
@@ -1165,6 +1199,7 @@ fn shutdown_cleanly() {
             w.stop();
         }
     }
+    cleanup_sqlite_tmpdir();
     crate::posix::close_signal_pipe();
     unsafe { gtk_main_quit() };
 }
@@ -1807,8 +1842,9 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 let (user, pass, srv) = app.settings_view.read_credentials();
                 app.settings_view
                     .set_status_for_config(&app.config, Some(lang.msg_signing_in()));
-                app.login_rx = Some(spawn_login(user, pass, srv, lang));
-                g_timeout_add(120, on_login_poll, ptr::null_mut());
+                app.login_rx = Some(spawn_login_with_notify(user, pass, srv, lang, || unsafe {
+                    g_idle_add(on_login_done_idle, ptr::null_mut());
+                }));
                 app.window
             });
             if let Some(window) = win {
@@ -1913,7 +1949,28 @@ unsafe fn handle_settings_action(action: SettingsAction) {
     }
 }
 
-unsafe extern "C" fn on_login_poll(_data: gpointer) -> gboolean {
+unsafe fn reopen_collection_and_refresh_decks() {
+    with_app(|app| {
+        let (col_path, media_dir, media_db) = app.config.get_resolved_collection_paths();
+        if col_path.exists() {
+            if let Err(e) = app.anki.open_collection(&col_path, &media_dir, &media_db) {
+                eprintln!("[SYNC] Failed to reopen collection after sync: {}", e);
+            } else if let Ok(data) = app.anki.get_deck_list_data() {
+                app.deck_view.state.set_data(
+                    data.decks,
+                    data.total_due,
+                    data.studied_today,
+                );
+            }
+        }
+        app.deck_view.queue_redraw_all();
+    });
+}
+
+unsafe extern "C" fn on_login_done_idle(_data: gpointer) -> gboolean {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return FALSE;
+    }
     let outcome = with_app(|app| match app.login_rx.as_ref() {
         Some(rx) => match rx.try_recv() {
             Ok(res) => {
@@ -1932,7 +1989,7 @@ unsafe extern "C" fn on_login_poll(_data: gpointer) -> gboolean {
     });
 
     match outcome {
-        None | Some(None) => TRUE, // Keep polling
+        None | Some(None) => FALSE,
         Some(Some(LoginOutcome::Success {
             hkey,
             sync_server,
@@ -1994,7 +2051,15 @@ unsafe extern "C" fn on_login_poll(_data: gpointer) -> gboolean {
     }
 }
 
-unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
+unsafe extern "C" fn on_sync_done_idle(_data: gpointer) -> gboolean {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return FALSE;
+    }
+    if CHOICE_DIALOG_OPEN.load(Ordering::SeqCst) {
+        // Defer completion handling briefly until the active modal closes (e.g. Cancel Sync sheet)
+        g_timeout_add(150, on_sync_done_idle, ptr::null_mut());
+        return FALSE;
+    }
     let outcome = with_app(|app| match app.sync_rx.as_ref() {
         Some(rx) => match rx.try_recv() {
             Ok(res) => {
@@ -2018,43 +2083,30 @@ unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
     });
 
     match outcome {
-        None | Some(None) => TRUE, // Still running in background worker
+        None | Some(None) => FALSE,
         Some(Some((res, sync_join))) => {
             if let Some(handle) = sync_join {
                 let _ = handle.join();
             }
-            // Reopen main-thread collection and refresh deck browser
-            with_app(|app| {
-                let (col_path, media_dir, media_db) = app.config.get_resolved_collection_paths();
-                if col_path.exists() {
-                    if let Err(e) = app.anki.open_collection(&col_path, &media_dir, &media_db) {
-                        eprintln!("[SYNC] Failed to reopen collection after sync: {}", e);
-                    } else if let Ok(data) = app.anki.get_deck_list_data() {
-                        app.deck_view.state.set_data(
-                            data.decks,
-                            data.total_due,
-                            data.studied_today,
-                        );
-                    }
-                }
-                app.deck_view.queue_redraw_all();
-            });
 
             match res {
                 SyncOutcome::Success {
                     message,
                     new_endpoint,
                 } => {
+                    reopen_collection_and_refresh_decks();
                     with_app(|app| app.endpoint_fallback.record_success());
                     persist_redirected_endpoint(new_endpoint);
                     show_deck_banner(&message, Some(4000));
                 }
                 SyncOutcome::Cancelled => {
+                    reopen_collection_and_refresh_decks();
                     let msg = with_app_ref(|app| app.config.language.banner_sync_cancelled())
                         .unwrap_or("Sync cancelled.");
                     show_deck_banner(msg, Some(3000));
                 }
                 SyncOutcome::Error(err) => {
+                    reopen_collection_and_refresh_decks();
                     let fallback_msg = with_app(|app| {
                         let has_cached = !app.config.sync_endpoint_cache.trim().is_empty();
                         if app.endpoint_fallback.record_error(has_cached)
@@ -2088,6 +2140,7 @@ unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
                     server_message,
                     new_endpoint,
                 } => {
+                    // Defer reopening Collection & scanning deck_tree until user cancels or full sync completes
                     with_app(|app| app.endpoint_fallback.record_success());
                     persist_redirected_endpoint(new_endpoint);
                     let ctx = with_app_ref(|app| (app.window, app.config.language));
@@ -2113,8 +2166,10 @@ unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
                         match picked {
                             RESP_FULL_DOWNLOAD => start_collection_sync(SyncMode::FullDownload),
                             RESP_FULL_UPLOAD => start_collection_sync(SyncMode::FullUpload),
-                            _ => {}
+                            _ => reopen_collection_and_refresh_decks(),
                         }
+                    } else {
+                        reopen_collection_and_refresh_decks();
                     }
                 }
             }

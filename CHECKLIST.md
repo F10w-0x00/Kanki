@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 2 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 3 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **19** | **19 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **20** | **20 / 39** |
 
 ---
 
@@ -206,7 +206,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/anki/sync.rs`, `src/config.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit tests verify `sync_endpoint_cache` resets on Save Server with blank input and on fallback trigger, password wipe helper zeroes bytes, and nested dialog guard prevents clobbering an open modal.
 
-- [ ] **P1-10: Replace 120ms sync/login pollers with `g_idle_add`, stream full sync & set `SQLITE_TMPDIR`**
+- [x] **P1-10: Replace 120ms sync/login pollers with `g_idle_add`, stream full sync & set `SQLITE_TMPDIR`**
   - **Scope**: Wake the GTK main loop once upon worker completion via thread-safe `g_idle_add` (removing `g_timeout_add(120, on_sync_poll/on_login_poll)` 8.3 Hz wakeups). Skip reopening `Collection` + full `deck_tree` scan on `FullSyncRequired` until the user cancels or full sync finishes. Wire or silence `rslib`'s 10 Hz `full_sync_progress_monitor`. Stream `full_download` directly to the temp file on disk and stream `full_upload` from disk instead of allocating an entire DB `Vec<u8>` in RAM; configure `SQLITE_TMPDIR` off tiny Kindle `/tmp` (e.g., `/mnt/us/extensions/kanki/.tmp` cleaned on startup/exit) so `VACUUM` cannot exhaust tmpfs.
   - **Targets**: `src/anki/sync.rs`, `src/ui/mod.rs`, `tools/deploy_to_kindle.py`
   - **Acceptance Criteria**: `rg "g_timeout_add\(120" src/` returns 0 matches; full download/upload peaks at streaming buffer size (`<= 2 MiB`) rather than full DB size in heap tests; `FullSyncRequired` does 1 DB open after completion instead of 2.
