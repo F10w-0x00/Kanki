@@ -48,6 +48,7 @@ extern "C" {
         width: c_double,
         height: c_double,
     );
+    pub fn cairo_clip(cr: *mut cairo_t);
     pub fn cairo_arc(
         cr: *mut cairo_t,
         xc: c_double,

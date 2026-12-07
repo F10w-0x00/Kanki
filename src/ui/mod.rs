@@ -36,12 +36,14 @@ use crate::logic::{
     is_primary_button_press, is_primary_button_release, js_safe_json, AutoRefreshCounter,
     CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker, ModalGuard, TapDebouncer,
 };
-use crate::ui::deck_view::{DeckAction, DeckView};
-use crate::ui::review_view::{exec_card_script, ReviewAction, ReviewStage, ReviewView};
+use crate::ui::deck_view::{DeckAction, DeckView, DECK_BANNER_RECT};
+use crate::ui::review_view::{
+    exec_card_script, ReviewAction, ReviewStage, ReviewView, REVIEW_PAGE_INDICATOR_RECT,
+};
 use crate::ui::settings_view::{SettingsAction, SettingsView};
 use crate::ui::theme::{
-    draw_hline, draw_pill_button, draw_text_wrapped, fill_white, register_app_fonts, Rect,
-    SCREEN_H, SCREEN_W,
+    clip_expose_area, draw_hline, draw_pill_button, draw_text_wrapped, fill_white,
+    queue_draw_rect, register_app_fonts, Rect, SCREEN_H, SCREEN_W,
 };
 
 const PAGE_DECKS: i32 = 0;
@@ -409,7 +411,7 @@ fn show_deck_banner(msg: &str, auto_clear_ms: Option<u32>) {
                 g_source_remove(id);
             }
             app.deck_view.status_banner = Some(msg.to_string());
-            gtk_widget_queue_draw(app.deck_view.list_area);
+            queue_draw_rect(app.deck_view.list_area, DECK_BANNER_RECT);
             if let Some(ms) = auto_clear_ms {
                 app.banner_clear_timer =
                     Some(g_timeout_add(ms, on_clear_deck_banner, ptr::null_mut()));
@@ -1054,7 +1056,11 @@ unsafe extern "C" fn on_choice_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     CHOICE_DIALOG.with(|cell| {
         if let Ok(mut guard) = cell.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
@@ -1083,7 +1089,7 @@ unsafe extern "C" fn on_choice_expose(
                 };
 
                 let sep_y = msg_y + msg_h + 18.0;
-                draw_hline(cr, pad_x, st.width - pad_x, sep_y, 1.5, 0.82);
+                draw_hline(cr, pad_x, st.width - pad_x, sep_y, 1.5, 0.55);
 
                 let btn_h = 78.0;
                 let btn_gap = 14.0;
@@ -1143,9 +1149,19 @@ unsafe extern "C" fn on_choice_press(
     CHOICE_DIALOG.with(|cell| {
         if let Ok(mut guard) = cell.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
+                let prev = st.pressed_idx;
                 st.pressed_idx = st.button_rects.iter().position(|r| r.contains(x, y));
-                if st.pressed_idx.is_some() {
-                    gtk_widget_queue_draw(st.area);
+                if st.pressed_idx != prev {
+                    if let Some(i) = prev {
+                        if let Some(&r) = st.button_rects.get(i) {
+                            queue_draw_rect(st.area, r);
+                        }
+                    }
+                    if let Some(i) = st.pressed_idx {
+                        if let Some(&r) = st.button_rects.get(i) {
+                            queue_draw_rect(st.area, r);
+                        }
+                    }
                 }
             }
         }
@@ -1167,12 +1183,14 @@ unsafe extern "C" fn on_choice_release(
         if let Ok(mut guard) = cell.try_borrow_mut() {
             if let Some(st) = guard.as_mut() {
                 let was = st.pressed_idx.take();
-                gtk_widget_queue_draw(st.area);
                 if let Some(idx) = was {
                     if st.button_rects.get(idx).map(|r| r.contains(x, y)).unwrap_or(false) {
                         if let Some((_, resp_id)) = st.buttons.get(idx) {
                             return Some((st.dialog, *resp_id));
                         }
+                    }
+                    if let Some(&r) = st.button_rects.get(idx) {
+                        queue_draw_rect(st.area, r);
                     }
                 }
             }
@@ -1516,7 +1534,7 @@ unsafe extern "C" fn on_clear_deck_banner(_data: gpointer) -> gboolean {
     with_app(|app| {
         app.banner_clear_timer = None;
         app.deck_view.status_banner = None;
-        gtk_widget_queue_draw(app.deck_view.list_area);
+        queue_draw_rect(app.deck_view.list_area, DECK_BANNER_RECT);
     });
     FALSE
 }
@@ -1540,10 +1558,11 @@ unsafe extern "C" fn on_timer_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
-    if event.is_null() {
+    if event.is_null() || (*event).count > 0 {
         return FALSE;
     }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.review_view.timer.draw(cr));
     cairo_destroy(cr);
     TRUE
@@ -1556,7 +1575,11 @@ unsafe extern "C" fn on_deck_top_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.deck_view.draw_top(cr, app.config.language));
     cairo_destroy(cr);
     TRUE
@@ -1597,7 +1620,11 @@ unsafe extern "C" fn on_deck_list_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.deck_view.draw_list(cr, app.config.language));
     cairo_destroy(cr);
     TRUE
@@ -1638,7 +1665,11 @@ unsafe extern "C" fn on_deck_footer_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.deck_view.draw_footer(cr, app.config.language));
     cairo_destroy(cr);
     TRUE
@@ -1681,7 +1712,11 @@ unsafe extern "C" fn on_review_top_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.review_view.draw_top(cr, app.config.language));
     cairo_destroy(cr);
     TRUE
@@ -1722,7 +1757,11 @@ unsafe extern "C" fn on_review_bottom_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.review_view.draw_bottom(cr, app.config.language));
     cairo_destroy(cr);
     TRUE
@@ -1865,7 +1904,7 @@ unsafe extern "C" fn on_card_title_notify(
                     if app.review_view.page_cur != p || app.review_view.page_total != t {
                         app.review_view.page_cur = p;
                         app.review_view.page_total = t;
-                        gtk_widget_queue_draw(app.review_view.top_area);
+                        queue_draw_rect(app.review_view.top_area, REVIEW_PAGE_INDICATOR_RECT);
                     }
                     let switch_notebook = if action == "RENDER_DONE" && app.pending_review_page_switch
                     {
@@ -1932,7 +1971,11 @@ unsafe extern "C" fn on_settings_top_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.settings_view.draw_top(cr));
     cairo_destroy(cr);
     TRUE
@@ -2037,7 +2080,11 @@ unsafe extern "C" fn on_settings_ctrl_expose(
     event: *mut GdkEventExpose,
     _data: gpointer,
 ) -> gboolean {
+    if event.is_null() || (*event).count > 0 {
+        return FALSE;
+    }
     let cr = gdk_cairo_create((*event).window);
+    clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.settings_view.draw_controls(cr));
     cairo_destroy(cr);
     TRUE

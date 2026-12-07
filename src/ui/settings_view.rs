@@ -230,17 +230,34 @@ impl SettingsView {
     }
 
     pub unsafe fn on_top_press(&mut self, x: f64, y: f64) {
+        let prev = self.back_pressed;
         self.back_pressed = BTN_SETTINGS_BACK.contains(x, y);
-        if self.back_pressed {
-            gtk_widget_queue_draw(self.top_area);
+        if self.back_pressed != prev {
+            queue_draw_rect(self.top_area, BTN_SETTINGS_BACK);
         }
     }
 
     pub unsafe fn on_top_release(&mut self, x: f64, y: f64) -> bool {
-        let hit = self.back_pressed && BTN_SETTINGS_BACK.contains(x, y);
+        let was = self.back_pressed;
+        let hit = was && BTN_SETTINGS_BACK.contains(x, y);
         self.back_pressed = false;
-        gtk_widget_queue_draw(self.top_area);
+        if was {
+            queue_draw_rect(self.top_area, BTN_SETTINGS_BACK);
+        }
         hit
+    }
+
+    fn ctrl_button_rect(p: CtrlPress) -> Option<Rect> {
+        match p {
+            CtrlPress::None => None,
+            CtrlPress::Login => Some(BTN_LOGIN),
+            CtrlPress::SaveServer => Some(BTN_SAVE_SRV),
+            CtrlPress::Logout => Some(BTN_LOGOUT),
+            CtrlPress::FontDown => Some(BTN_FONT_DOWN),
+            CtrlPress::FontUp => Some(BTN_FONT_UP),
+            CtrlPress::LangEn => Some(BTN_LANG_EN),
+            CtrlPress::LangZh => Some(BTN_LANG_ZH),
+        }
     }
 
     pub unsafe fn draw_controls(&self, cr: *mut cairo_t) {
@@ -275,13 +292,13 @@ impl SettingsView {
             self.lang.btn_sign_out(),
             26.0,
             false,
-            0.55,
-            0.15,
+            0.50,
+            0.12,
             self.ctrl_pressed == CtrlPress::Logout,
         );
 
         // Divider
-        draw_hline(cr, 0.0, CTRL_W as f64, 98.0, 1.5, 0.78);
+        draw_hline(cr, 0.0, CTRL_W as f64, 98.0, 1.5, 0.55);
 
         // Row 2: Card Font Size (300 PPI)
         draw_text_left(
@@ -334,13 +351,28 @@ impl SettingsView {
             0.0,
             true,
         );
-        let en_active = self.lang == UiLang::En || self.ctrl_pressed == CtrlPress::LangEn;
-        let zh_active = self.lang == UiLang::Zh || self.ctrl_pressed == CtrlPress::LangZh;
-        draw_pill_button(cr, BTN_LANG_EN, "English", 26.0, true, 0.0, 0.0, en_active);
-        draw_pill_button(cr, BTN_LANG_ZH, "中文", 27.0, false, 0.0, 0.0, zh_active);
+        draw_toggle_pill_button(
+            cr,
+            BTN_LANG_EN,
+            "English",
+            26.0,
+            true,
+            self.lang == UiLang::En,
+            self.ctrl_pressed == CtrlPress::LangEn,
+        );
+        draw_toggle_pill_button(
+            cr,
+            BTN_LANG_ZH,
+            "中文",
+            27.0,
+            false,
+            self.lang == UiLang::Zh,
+            self.ctrl_pressed == CtrlPress::LangZh,
+        );
     }
 
     pub unsafe fn on_ctrl_press(&mut self, x: f64, y: f64) {
+        let prev = self.ctrl_pressed;
         self.ctrl_pressed = if BTN_LOGIN.contains(x, y) {
             CtrlPress::Login
         } else if BTN_SAVE_SRV.contains(x, y) {
@@ -358,15 +390,22 @@ impl SettingsView {
         } else {
             CtrlPress::None
         };
-        if self.ctrl_pressed != CtrlPress::None {
-            gtk_widget_queue_draw(self.controls_area);
+        if self.ctrl_pressed != prev {
+            if let Some(r) = Self::ctrl_button_rect(prev) {
+                queue_draw_rect(self.controls_area, r);
+            }
+            if let Some(r) = Self::ctrl_button_rect(self.ctrl_pressed) {
+                queue_draw_rect(self.controls_area, r);
+            }
         }
     }
 
     pub unsafe fn on_ctrl_release(&mut self, x: f64, y: f64) -> SettingsAction {
         let was = self.ctrl_pressed;
         self.ctrl_pressed = CtrlPress::None;
-        gtk_widget_queue_draw(self.controls_area);
+        if let Some(r) = Self::ctrl_button_rect(was) {
+            queue_draw_rect(self.controls_area, r);
+        }
 
         match was {
             CtrlPress::Login if BTN_LOGIN.contains(x, y) => SettingsAction::Login,

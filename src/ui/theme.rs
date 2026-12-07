@@ -8,6 +8,7 @@ use crate::config::{
     read_ttf_family_name, resolve_font_overrides, AppConfig, STOCK_KINDLE_CJK_DIRS,
 };
 use crate::ffi::cairo::*;
+use crate::ffi::gtk::{gtk_widget_queue_draw_area, GdkRectangle, GtkWidget};
 
 pub const SCREEN_W: i32 = 1072;
 pub const SCREEN_H: i32 = 1448;
@@ -170,6 +171,34 @@ pub unsafe fn fill_white(cr: *mut cairo_t) {
     cairo_paint(cr);
 }
 
+/// Clip a Cairo context to the dirty `GdkEventExpose::area` rectangle so
+/// partial expose events never re-rasterize unchanged regions.
+pub unsafe fn clip_expose_area(cr: *mut cairo_t, area: GdkRectangle) {
+    if area.width > 0 && area.height > 0 {
+        cairo_rectangle(
+            cr,
+            area.x as f64,
+            area.y as f64,
+            area.width as f64,
+            area.height as f64,
+        );
+        cairo_clip(cr);
+    }
+}
+
+/// Queue a scoped `gtk_widget_queue_draw_area` covering `r` plus a small 4px margin
+/// for crisp 3px press strokes and rounded corners without repainting the full widget.
+pub unsafe fn queue_draw_rect(widget: *mut GtkWidget, r: Rect) {
+    let pad = 4.0;
+    let x = (r.x - pad).floor().max(0.0) as i32;
+    let y = (r.y - pad).floor().max(0.0) as i32;
+    let right = (r.x + r.w + pad).ceil() as i32;
+    let bottom = (r.y + r.h + pad).ceil() as i32;
+    let w = (right - x).max(1);
+    let h = (bottom - y).max(1);
+    gtk_widget_queue_draw_area(widget, x, y, w, h);
+}
+
 pub unsafe fn draw_hline(cr: *mut cairo_t, x1: f64, x2: f64, y: f64, width: f64, gray: f64) {
     cairo_set_source_rgb(cr, gray, gray, gray);
     cairo_set_line_width(cr, width);
@@ -188,6 +217,8 @@ pub unsafe fn rounded_rect_path(cr: *mut cairo_t, r: Rect, radius: f64) {
     cairo_close_path(cr);
 }
 
+/// Draw a pure-white E-Ink pill button with crisp 3px pure-black border/underline press feedback
+/// (never solid-black area inversion, eliminating 2-frame black-box ghosting on Carta).
 pub unsafe fn draw_pill_button(
     cr: *mut cairo_t,
     r: Rect,
@@ -199,20 +230,43 @@ pub unsafe fn draw_pill_button(
     pressed: bool,
 ) {
     rounded_rect_path(cr, r, 8.0);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_fill_preserve(cr);
     if pressed {
         cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-        cairo_fill_preserve(cr);
-        cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+        cairo_set_line_width(cr, 3.0);
+        cairo_stroke(cr);
+        draw_hline(cr, r.x + 12.0, r.x + r.w - 12.0, r.y + r.h - 4.5, 3.0, 0.0);
     } else {
-        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-        cairo_fill_preserve(cr);
         cairo_set_source_rgb(cr, border_gray, border_gray, border_gray);
+        cairo_set_line_width(cr, 1.5);
+        cairo_stroke(cr);
     }
-    cairo_set_line_width(cr, 1.5);
-    cairo_stroke(cr);
 
-    let fg = if pressed { 1.0 } else { text_gray };
+    let fg = if pressed { 0.0 } else { text_gray };
     draw_text_centered(cr, r, label, font_px, bold, fg);
+}
+
+/// Draw a persistent selection toggle pill (solid black when selected; crisp 3px border on press).
+pub unsafe fn draw_toggle_pill_button(
+    cr: *mut cairo_t,
+    r: Rect,
+    label: &str,
+    font_px: f64,
+    bold: bool,
+    selected: bool,
+    pressed: bool,
+) {
+    if selected {
+        rounded_rect_path(cr, r, 8.0);
+        cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, 1.5);
+        cairo_stroke(cr);
+        draw_text_centered(cr, r, label, font_px, bold, 1.0);
+    } else {
+        draw_pill_button(cr, r, label, font_px, bold, 0.0, 0.0, pressed);
+    }
 }
 
 /// Draw UTF-8 text horizontally centered and vertically centered inside `r` with explicit font family.

@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 6 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 7 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **24** | **24 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **25** | **25 / 39** |
 
 ---
 
@@ -171,7 +171,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/mod.rs`, `views/card.js`
   - **Acceptance Criteria**: Manual/logged trace confirms `BackToDecks` clears WebView, `SelectDeck` emits a single post-render refresh, `DeckFinished` leaves `needs_clean_refresh == false`, and `Bury`/`Suspend` never flash a blank screen.
 
-- [ ] **P1-3: Add expose dirty-rect clipping, scoped `queue_draw_area` & remove solid-black press inversions**
+- [x] **P1-3: Add expose dirty-rect clipping, scoped `queue_draw_area` & remove solid-black press inversions**
   - **Scope**: Clip all Cairo `expose-event` handlers to `(*event).area` (`cairo_rectangle` + `cairo_clip`) and coalesce queued exposes when `(*event).count > 0`. Replace unconditional full-widget `gtk_widget_queue_draw` on no-op releases and disabled buttons (`!has_prev`/`!has_next`) with targeted `gtk_widget_queue_draw_area` only when state changed. Replace full-row (`960x114`) and `Show Answer` (`1016x92`) solid-black press inversions with crisp 3px black border/underline press feedback (eliminating 2-frame black-box ghosting). Remove unused `GDK_POINTER_MOTION_MASK` from `DeckView` (`src/ui/deck_view.rs:420`), and tune `card.css` / Cairo gray tones (`0.85`/`0.88`/`#f7f7f7` -> crisp 4-bit Carta contrast, removing `-webkit-font-smoothing: antialiased`).
   - **Targets**: `src/ui/{deck_view,review_view,settings_view,mod,theme}.rs`, `views/card.css`
   - **Acceptance Criteria**: `rg "GDK_POINTER_MOTION_MASK" src/ui/deck_view.rs` returns 0 matches; no solid-black full-row/button fill occurs on press; `expose-event` handlers respect `(*event).area` and `(*event).count`.

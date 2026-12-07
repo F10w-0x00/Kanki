@@ -26,6 +26,8 @@ const BTN_EXIT: Rect = Rect::new(956.0, 16.0, 88.0, 52.0);
 const BTN_PREV_PAGE: Rect = Rect::new(244.0, 12.0, 164.0, 52.0);
 const BTN_NEXT_PAGE: Rect = Rect::new(664.0, 12.0, 164.0, 52.0);
 
+pub const DECK_BANNER_RECT: Rect = Rect::new(COL_X + 20.0, 1170.0, COL_W - 40.0, 58.0);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeckAction {
     None,
@@ -130,11 +132,34 @@ impl DeckView {
         let primary_bold = !lang.is_cjk();
         draw_pill_button(cr, BTN_SYNC, lang.btn_sync(), 24.0, primary_bold, 0.0, 0.0, self.top_pressed == TopPress::Sync);
         draw_pill_button(cr, BTN_SETTINGS, lang.btn_settings(), 24.0, primary_bold, 0.0, 0.0, self.top_pressed == TopPress::Settings);
-        draw_pill_button(cr, BTN_REFRESH, lang.btn_refresh(), 24.0, false, 0.72, 0.18, self.top_pressed == TopPress::Refresh);
-        draw_pill_button(cr, BTN_EXIT, lang.btn_exit(), 24.0, false, 0.72, 0.18, self.top_pressed == TopPress::Exit);
+        draw_pill_button(cr, BTN_REFRESH, lang.btn_refresh(), 24.0, false, 0.50, 0.10, self.top_pressed == TopPress::Refresh);
+        draw_pill_button(cr, BTN_EXIT, lang.btn_exit(), 24.0, false, 0.50, 0.10, self.top_pressed == TopPress::Exit);
+    }
+
+    fn top_button_rect(p: TopPress) -> Option<Rect> {
+        match p {
+            TopPress::None => None,
+            TopPress::Sync => Some(BTN_SYNC),
+            TopPress::Settings => Some(BTN_SETTINGS),
+            TopPress::Refresh => Some(BTN_REFRESH),
+            TopPress::Exit => Some(BTN_EXIT),
+        }
+    }
+
+    fn footer_button_rect(p: FooterPress) -> Option<Rect> {
+        match p {
+            FooterPress::None => None,
+            FooterPress::Prev => Some(BTN_PREV_PAGE),
+            FooterPress::Next => Some(BTN_NEXT_PAGE),
+        }
+    }
+
+    fn row_rect(idx: usize) -> Rect {
+        Rect::new(COL_X, ROW_TOP_Y + (idx as f64) * ROW_H, COL_W, ROW_H)
     }
 
     pub unsafe fn on_top_press(&mut self, x: f64, y: f64) {
+        let prev = self.top_pressed;
         self.top_pressed = if BTN_SYNC.contains(x, y) {
             TopPress::Sync
         } else if BTN_SETTINGS.contains(x, y) {
@@ -146,15 +171,22 @@ impl DeckView {
         } else {
             TopPress::None
         };
-        if self.top_pressed != TopPress::None {
-            gtk_widget_queue_draw(self.top_area);
+        if self.top_pressed != prev {
+            if let Some(r) = Self::top_button_rect(prev) {
+                queue_draw_rect(self.top_area, r);
+            }
+            if let Some(r) = Self::top_button_rect(self.top_pressed) {
+                queue_draw_rect(self.top_area, r);
+            }
         }
     }
 
     pub unsafe fn on_top_release(&mut self, x: f64, y: f64) -> DeckAction {
         let was = self.top_pressed;
         self.top_pressed = TopPress::None;
-        gtk_widget_queue_draw(self.top_area);
+        if let Some(r) = Self::top_button_rect(was) {
+            queue_draw_rect(self.top_area, r);
+        }
 
         match was {
             TopPress::Sync if BTN_SYNC.contains(x, y) => DeckAction::Sync,
@@ -184,14 +216,16 @@ impl DeckView {
                 let pressed = self.pressed_row_idx == Some(i);
 
                 if pressed {
+                    // Crisp 3px pure-black border + underline on pure white (zero solid-black row ghosting)
                     cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-                    cairo_rectangle(cr, COL_X, ry, COL_W, ROW_H);
-                    cairo_fill(cr);
+                    cairo_set_line_width(cr, 3.0);
+                    cairo_rectangle(cr, COL_X + 1.5, ry + 1.5, COL_W - 3.0, ROW_H - 3.0);
+                    cairo_stroke(cr);
                 }
 
-                let fg = if pressed { 1.0 } else { 0.0 };
-                let zero_fg = if pressed { 0.8 } else { 0.62 };
-                let chev_fg = if pressed { 1.0 } else { 0.30 };
+                let fg = 0.0;
+                let zero_fg = 0.45;
+                let chev_fg = if pressed { 0.0 } else { 0.25 };
 
                 let indent = (deck.depth as f64) * 34.0;
                 let mut text_x = COL_X + 12.0 + indent;
@@ -250,32 +284,44 @@ impl DeckView {
                     );
                 }
 
-                draw_hline(cr, COL_X, COL_X + COL_W, ry + ROW_H, 1.0, 0.85);
+                if !pressed {
+                    draw_hline(cr, COL_X, COL_X + COL_W, ry + ROW_H, 1.0, 0.60);
+                }
             }
         }
 
-        // Optional clean inline status banner near bottom of list canvas
+        // Optional clean inline status banner near bottom of list canvas (pure white + crisp border)
         if let Some(ref msg) = self.status_banner {
-            let banner = Rect::new(COL_X + 20.0, 1170.0, COL_W - 40.0, 58.0);
-            rounded_rect_path(cr, banner, 8.0);
+            rounded_rect_path(cr, DECK_BANNER_RECT, 8.0);
+            cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+            cairo_fill_preserve(cr);
             cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-            cairo_fill(cr);
-            draw_text_centered(cr, banner, msg, 24.0, !lang.is_cjk(), 1.0);
+            cairo_set_line_width(cr, 2.5);
+            cairo_stroke(cr);
+            draw_text_centered(cr, DECK_BANNER_RECT, msg, 24.0, !lang.is_cjk(), 0.0);
         }
     }
 
     pub unsafe fn on_list_press(&mut self, x: f64, y: f64) {
         self.drag_start = Some((x, y));
+        let prev = self.pressed_row_idx;
         self.pressed_row_idx = self.hit_row_index(y);
-        if self.pressed_row_idx.is_some() {
-            gtk_widget_queue_draw(self.list_area);
+        if self.pressed_row_idx != prev {
+            if let Some(i) = prev {
+                queue_draw_rect(self.list_area, Self::row_rect(i));
+            }
+            if let Some(i) = self.pressed_row_idx {
+                queue_draw_rect(self.list_area, Self::row_rect(i));
+            }
         }
     }
 
     pub unsafe fn on_list_release(&mut self, x: f64, y: f64) -> DeckAction {
         let start = self.drag_start.take();
         let was_row = self.pressed_row_idx.take();
-        gtk_widget_queue_draw(self.list_area);
+        if let Some(i) = was_row {
+            queue_draw_rect(self.list_area, Self::row_rect(i));
+        }
 
         if let Some((sx, sy)) = start {
             match classify_deck_swipe(sx, sy, x, y) {
@@ -337,8 +383,8 @@ impl DeckView {
             lang.btn_prev_page(),
             23.0,
             has_prev && btn_bold,
-            if has_prev { 0.0 } else { 0.80 },
-            if has_prev { 0.0 } else { 0.65 },
+            if has_prev { 0.0 } else { 0.60 },
+            if has_prev { 0.0 } else { 0.48 },
             has_prev && self.footer_pressed == FooterPress::Prev,
         );
 
@@ -359,8 +405,8 @@ impl DeckView {
             lang.btn_next_page(),
             23.0,
             has_next && btn_bold,
-            if has_next { 0.0 } else { 0.80 },
-            if has_next { 0.0 } else { 0.65 },
+            if has_next { 0.0 } else { 0.60 },
+            if has_next { 0.0 } else { 0.48 },
             has_next && self.footer_pressed == FooterPress::Next,
         );
 
@@ -376,27 +422,37 @@ impl DeckView {
             ui_font_family_mono(),
             20.0,
             false,
-            0.35,
+            0.30,
         );
     }
 
     pub unsafe fn on_footer_press(&mut self, x: f64, y: f64) {
-        self.footer_pressed = if BTN_PREV_PAGE.contains(x, y) {
+        let has_prev = self.state.page > 0;
+        let has_next = self.state.page + 1 < self.state.total_pages();
+        let prev = self.footer_pressed;
+        self.footer_pressed = if has_prev && BTN_PREV_PAGE.contains(x, y) {
             FooterPress::Prev
-        } else if BTN_NEXT_PAGE.contains(x, y) {
+        } else if has_next && BTN_NEXT_PAGE.contains(x, y) {
             FooterPress::Next
         } else {
             FooterPress::None
         };
-        if self.footer_pressed != FooterPress::None {
-            gtk_widget_queue_draw(self.footer_area);
+        if self.footer_pressed != prev {
+            if let Some(r) = Self::footer_button_rect(prev) {
+                queue_draw_rect(self.footer_area, r);
+            }
+            if let Some(r) = Self::footer_button_rect(self.footer_pressed) {
+                queue_draw_rect(self.footer_area, r);
+            }
         }
     }
 
     pub unsafe fn on_footer_release(&mut self, x: f64, y: f64) -> DeckAction {
         let was = self.footer_pressed;
         self.footer_pressed = FooterPress::None;
-        gtk_widget_queue_draw(self.footer_area);
+        if let Some(r) = Self::footer_button_rect(was) {
+            queue_draw_rect(self.footer_area, r);
+        }
 
         match was {
             FooterPress::Prev if BTN_PREV_PAGE.contains(x, y) => DeckAction::PrevPage,
@@ -415,10 +471,7 @@ unsafe fn make_interactive_area(
 ) -> *mut GtkWidget {
     let da = gtk_drawing_area_new();
     gtk_widget_set_size_request(da, w, h);
-    gtk_widget_add_events(
-        da,
-        GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK,
-    );
+    gtk_widget_add_events(da, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
 
     let sig_exp = CString::new("expose-event").unwrap();
     g_signal_connect_data(

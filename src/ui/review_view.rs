@@ -22,6 +22,7 @@ const TOP_AREA_W: i32 = SCREEN_W - 68; // 1004px left/center + 68px isolated tim
 const BTN_BACK: Rect = Rect::new(20.0, 16.0, 134.0, 52.0);
 const BTN_UNDO: Rect = Rect::new(782.0, 16.0, 96.0, 52.0);
 const BTN_MENU: Rect = Rect::new(890.0, 16.0, 94.0, 52.0);
+pub const REVIEW_PAGE_INDICATOR_RECT: Rect = Rect::new(694.0, 0.0, 84.0, TOP_BAR_H as f64);
 
 // Bottom bar hitboxes (1072x128)
 const BTN_FULL: Rect = Rect::new(28.0, 18.0, 1016.0, 92.0);
@@ -338,8 +339,8 @@ impl ReviewView {
             lang.btn_undo(),
             23.0,
             self.can_undo && btn_bold,
-            if self.can_undo { 0.72 } else { 0.88 },
-            if self.can_undo { 0.12 } else { 0.68 },
+            if self.can_undo { 0.45 } else { 0.60 },
+            if self.can_undo { 0.10 } else { 0.48 },
             self.can_undo && self.top_pressed == TopPress::Undo,
         );
 
@@ -350,13 +351,31 @@ impl ReviewView {
             "···",
             26.0,
             true,
-            0.72,
-            0.12,
+            0.45,
+            0.10,
             self.top_pressed == TopPress::Menu,
         );
     }
 
+    fn top_button_rect(p: TopPress) -> Option<Rect> {
+        match p {
+            TopPress::None => None,
+            TopPress::Back => Some(BTN_BACK),
+            TopPress::Undo => Some(BTN_UNDO),
+            TopPress::Menu => Some(BTN_MENU),
+        }
+    }
+
+    fn bottom_button_rect(p: BottomPress) -> Option<Rect> {
+        match p {
+            BottomPress::None => None,
+            BottomPress::Full => Some(BTN_FULL),
+            BottomPress::RateIdx(i) => Some(Self::rate_rect(i)),
+        }
+    }
+
     pub unsafe fn on_top_press(&mut self, x: f64, y: f64) {
+        let prev = self.top_pressed;
         self.top_pressed = if BTN_BACK.contains(x, y) {
             TopPress::Back
         } else if self.can_undo && BTN_UNDO.contains(x, y) {
@@ -366,15 +385,22 @@ impl ReviewView {
         } else {
             TopPress::None
         };
-        if self.top_pressed != TopPress::None {
-            gtk_widget_queue_draw(self.top_area);
+        if self.top_pressed != prev {
+            if let Some(r) = Self::top_button_rect(prev) {
+                queue_draw_rect(self.top_area, r);
+            }
+            if let Some(r) = Self::top_button_rect(self.top_pressed) {
+                queue_draw_rect(self.top_area, r);
+            }
         }
     }
 
     pub unsafe fn on_top_release(&mut self, x: f64, y: f64) -> ReviewAction {
         let was = self.top_pressed;
         self.top_pressed = TopPress::None;
-        gtk_widget_queue_draw(self.top_area);
+        if let Some(r) = Self::top_button_rect(was) {
+            queue_draw_rect(self.top_area, r);
+        }
 
         match was {
             TopPress::Back if BTN_BACK.contains(x, y) => ReviewAction::BackToDecks,
@@ -470,20 +496,17 @@ impl ReviewView {
                     let pressed = self.bottom_pressed == BottomPress::RateIdx(i);
 
                     rounded_rect_path(cr, r, 10.0);
-                    if pressed {
-                        cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-                        cairo_fill_preserve(cr);
-                        cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-                    } else {
-                        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-                        cairo_fill_preserve(cr);
-                        cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-                    }
-                    cairo_set_line_width(cr, 1.5);
+                    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+                    cairo_fill_preserve(cr);
+                    cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+                    cairo_set_line_width(cr, if pressed { 3.0 } else { 1.5 });
                     cairo_stroke(cr);
+                    if pressed {
+                        draw_hline(cr, r.x + 14.0, r.x + r.w - 14.0, r.y + r.h - 5.0, 3.0, 0.0);
+                    }
 
-                    let int_fg = if pressed { 0.85 } else { 0.30 };
-                    let lbl_fg = if pressed { 1.0 } else { 0.0 };
+                    let int_fg = if pressed { 0.15 } else { 0.30 };
+                    let lbl_fg = 0.0;
 
                     draw_text_centered(
                         cr,
@@ -515,20 +538,24 @@ impl ReviewView {
         pressed: bool,
     ) {
         rounded_rect_path(cr, BTN_FULL, 10.0);
-        if pressed {
-            cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-            cairo_fill_preserve(cr);
-            cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-        } else {
-            cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-            cairo_fill_preserve(cr);
-            cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
-        }
-        cairo_set_line_width(cr, 1.5);
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        cairo_fill_preserve(cr);
+        cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+        cairo_set_line_width(cr, if pressed { 3.0 } else { 1.5 });
         cairo_stroke(cr);
+        if pressed {
+            draw_hline(
+                cr,
+                BTN_FULL.x + 18.0,
+                BTN_FULL.x + BTN_FULL.w - 18.0,
+                BTN_FULL.y + BTN_FULL.h - 5.0,
+                3.0,
+                0.0,
+            );
+        }
 
-        let note_fg = if pressed { 0.85 } else { 0.25 };
-        let lbl_fg = if pressed { 1.0 } else { 0.0 };
+        let note_fg = if pressed { 0.15 } else { 0.25 };
+        let lbl_fg = 0.0;
         draw_text_centered(
             cr,
             Rect::new(BTN_FULL.x + 16.0, BTN_FULL.y + 8.0, BTN_FULL.w - 32.0, 30.0),
@@ -548,6 +575,7 @@ impl ReviewView {
     }
 
     pub unsafe fn on_bottom_press(&mut self, x: f64, y: f64) {
+        let prev = self.bottom_pressed;
         self.bottom_pressed = match self.stage {
             ReviewStage::Unflipped | ReviewStage::Finished => {
                 if BTN_FULL.contains(x, y) {
@@ -567,15 +595,22 @@ impl ReviewView {
                 found
             }
         };
-        if self.bottom_pressed != BottomPress::None {
-            gtk_widget_queue_draw(self.bottom_area);
+        if self.bottom_pressed != prev {
+            if let Some(r) = Self::bottom_button_rect(prev) {
+                queue_draw_rect(self.bottom_area, r);
+            }
+            if let Some(r) = Self::bottom_button_rect(self.bottom_pressed) {
+                queue_draw_rect(self.bottom_area, r);
+            }
         }
     }
 
     pub unsafe fn on_bottom_release(&mut self, x: f64, y: f64) -> ReviewAction {
         let was = self.bottom_pressed;
         self.bottom_pressed = BottomPress::None;
-        gtk_widget_queue_draw(self.bottom_area);
+        if let Some(r) = Self::bottom_button_rect(was) {
+            queue_draw_rect(self.bottom_area, r);
+        }
 
         match (self.stage, was) {
             (ReviewStage::Unflipped, BottomPress::Full) if BTN_FULL.contains(x, y) => {
