@@ -506,6 +506,20 @@ impl UiLang {
             Self::Zh => "保存设置失败（请检查存储空间）。",
         }
     }
+
+    pub fn notice_card_refreshed(self) -> &'static str {
+        match self {
+            Self::En => "Card state updated — refreshed.",
+            Self::Zh => "卡片状态已更新，已自动刷新。",
+        }
+    }
+
+    pub fn err_rate_failed(self) -> &'static str {
+        match self {
+            Self::En => "Could not submit answer — tap to retry.",
+            Self::Zh => "提交评分失败，请重试。",
+        }
+    }
 }
 
 #[cfg(test)]

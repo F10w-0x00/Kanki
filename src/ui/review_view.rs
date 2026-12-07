@@ -80,6 +80,7 @@ pub struct ReviewView {
     pub active_card_id: Option<i64>,
     pub prefetched_card_id: Option<i64>,
     pub card_engine_ready: bool,
+    pub notice: Option<String>,
 
     top_pressed: TopPress,
     bottom_pressed: BottomPress,
@@ -195,6 +196,7 @@ impl ReviewView {
             active_card_id: None,
             prefetched_card_id: None,
             card_engine_ready: false,
+            notice: None,
             top_pressed: TopPress::None,
             bottom_pressed: BottomPress::None,
             card_drag_start: None,
@@ -380,28 +382,52 @@ impl ReviewView {
 
         match self.stage {
             ReviewStage::Unflipped => {
-                draw_pill_button(
-                    cr,
-                    BTN_FULL,
-                    lang.btn_show_answer(),
-                    34.0,
-                    btn_bold,
-                    0.0,
-                    0.0,
-                    self.bottom_pressed == BottomPress::Full,
-                );
+                let pressed = self.bottom_pressed == BottomPress::Full;
+                if let Some(ref note) = self.notice {
+                    Self::draw_full_button_with_notice(
+                        cr,
+                        note,
+                        lang.btn_show_answer(),
+                        30.0,
+                        btn_bold,
+                        pressed,
+                    );
+                } else {
+                    draw_pill_button(
+                        cr,
+                        BTN_FULL,
+                        lang.btn_show_answer(),
+                        34.0,
+                        btn_bold,
+                        0.0,
+                        0.0,
+                        pressed,
+                    );
+                }
             }
             ReviewStage::Finished => {
-                draw_pill_button(
-                    cr,
-                    BTN_FULL,
-                    lang.btn_back_to_decks(),
-                    32.0,
-                    btn_bold,
-                    0.0,
-                    0.0,
-                    self.bottom_pressed == BottomPress::Full,
-                );
+                let pressed = self.bottom_pressed == BottomPress::Full;
+                if let Some(ref note) = self.notice {
+                    Self::draw_full_button_with_notice(
+                        cr,
+                        note,
+                        lang.btn_back_to_decks(),
+                        29.0,
+                        btn_bold,
+                        pressed,
+                    );
+                } else {
+                    draw_pill_button(
+                        cr,
+                        BTN_FULL,
+                        lang.btn_back_to_decks(),
+                        32.0,
+                        btn_bold,
+                        0.0,
+                        0.0,
+                        pressed,
+                    );
+                }
             }
             ReviewStage::Flipped => {
                 let labels = lang.rating_labels();
@@ -444,6 +470,47 @@ impl ReviewView {
                 }
             }
         }
+    }
+
+    unsafe fn draw_full_button_with_notice(
+        cr: *mut cairo_t,
+        notice: &str,
+        label: &str,
+        label_px: f64,
+        label_bold: bool,
+        pressed: bool,
+    ) {
+        rounded_rect_path(cr, BTN_FULL, 10.0);
+        if pressed {
+            cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+            cairo_fill_preserve(cr);
+            cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+        } else {
+            cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+            cairo_fill_preserve(cr);
+            cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+        }
+        cairo_set_line_width(cr, 1.5);
+        cairo_stroke(cr);
+
+        let note_fg = if pressed { 0.85 } else { 0.25 };
+        let lbl_fg = if pressed { 1.0 } else { 0.0 };
+        draw_text_centered(
+            cr,
+            Rect::new(BTN_FULL.x + 16.0, BTN_FULL.y + 8.0, BTN_FULL.w - 32.0, 30.0),
+            notice,
+            21.0,
+            false,
+            note_fg,
+        );
+        draw_text_centered(
+            cr,
+            Rect::new(BTN_FULL.x + 16.0, BTN_FULL.y + 38.0, BTN_FULL.w - 32.0, 48.0),
+            label,
+            label_px,
+            label_bold,
+            lbl_fg,
+        );
     }
 
     pub unsafe fn on_bottom_press(&mut self, x: f64, y: f64) {

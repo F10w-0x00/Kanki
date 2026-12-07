@@ -86,6 +86,7 @@ struct AppController {
     sync_rx: Option<Receiver<SyncOutcome>>,
     login_rx: Option<Receiver<LoginOutcome>>,
     banner_clear_timer: Option<guint>,
+    review_notice_timer: Option<guint>,
 }
 
 fn with_app<F, R>(f: F) -> Option<R>
@@ -241,6 +242,7 @@ pub fn run_application() {
                 sync_rx: None,
                 login_rx: None,
                 banner_clear_timer: None,
+                review_notice_timer: None,
             });
         });
 
@@ -325,8 +327,33 @@ fn show_deck_banner(msg: &str, auto_clear_ms: Option<u32>) {
     });
 }
 
+fn clear_review_notice_in(app: &mut AppController) {
+    unsafe {
+        if let Some(id) = app.review_notice_timer.take() {
+            g_source_remove(id);
+        }
+    }
+    app.review_view.notice = None;
+}
+
+fn show_review_notice(msg: &str, auto_clear_ms: u32) {
+    with_app(|app| unsafe {
+        if let Some(id) = app.review_notice_timer.take() {
+            g_source_remove(id);
+        }
+        app.review_view.notice = Some(msg.to_string());
+        gtk_widget_queue_draw(app.review_view.bottom_area);
+        app.review_notice_timer = Some(g_timeout_add(
+            auto_clear_ms,
+            on_clear_review_notice,
+            ptr::null_mut(),
+        ));
+    });
+}
+
 fn apply_advance_result(res: AdvanceResult) {
     let script_opt = with_app(|app| {
+        clear_review_notice_in(app);
         match res {
             AdvanceResult::PrefetchHit {
                 shown_card_id,
@@ -495,6 +522,7 @@ fn handle_review_action(action: ReviewAction) {
         ReviewAction::None => {}
         ReviewAction::BackToDecks => {
             let cp_err = with_app(|app| {
+                clear_review_notice_in(app);
                 unsafe { app.review_view.timer.hide() };
                 let cp_err = match app.anki.wal_checkpoint() {
                     Ok(()) => None,
@@ -525,6 +553,7 @@ fn handle_review_action(action: ReviewAction) {
                 if app.review_view.stage != ReviewStage::Unflipped {
                     return None;
                 }
+                clear_review_notice_in(app);
                 app.review_view.stage = ReviewStage::Flipped;
                 unsafe {
                     app.review_view.timer.hide();
@@ -546,14 +575,25 @@ fn handle_review_action(action: ReviewAction) {
             let outcome = with_app(|app| {
                 let cid = app.review_view.active_card_id?;
                 let prefetched = app.review_view.prefetched_card_id;
-                Some(app.anki.rate_card(cid, rating, prefetched))
+                let lang = app.config.language;
+                let res = app.anki.rate_card(cid, rating, prefetched);
+                let recovered = app.anki.take_rate_recovered();
+                Some((res, recovered, lang))
             })
             .flatten();
 
-            if let Some(res) = outcome {
+            if let Some((res, recovered, lang)) = outcome {
                 match res {
-                    Ok(adv) => apply_advance_result(adv),
-                    Err(e) => eprintln!("[ANKI] rate_card error: {}", e),
+                    Ok(adv) => {
+                        apply_advance_result(adv);
+                        if recovered {
+                            show_review_notice(lang.notice_card_refreshed(), 4000);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[ANKI] rate_card error: {}", e);
+                        show_review_notice(lang.err_rate_failed(), 4000);
+                    }
                 }
             }
         }
@@ -925,6 +965,15 @@ unsafe extern "C" fn on_clear_deck_banner(_data: gpointer) -> gboolean {
         app.banner_clear_timer = None;
         app.deck_view.status_banner = None;
         gtk_widget_queue_draw(app.deck_view.list_area);
+    });
+    FALSE
+}
+
+unsafe extern "C" fn on_clear_review_notice(_data: gpointer) -> gboolean {
+    with_app(|app| {
+        app.review_notice_timer = None;
+        app.review_view.notice = None;
+        gtk_widget_queue_draw(app.review_view.bottom_area);
     });
     FALSE
 }

@@ -137,6 +137,7 @@ pub struct AnkiService {
     current_card_id: Option<CardId>,
     card_shown_at: Option<Instant>,
     current_states: Option<SchedulingStates>,
+    last_rate_recovered: bool,
 }
 
 impl Default for AnkiService {
@@ -155,7 +156,14 @@ impl AnkiService {
             current_card_id: None,
             card_shown_at: None,
             current_states: None,
+            last_rate_recovered: false,
         }
+    }
+
+    /// Returns `true` once if the preceding `rate_card()` recovered from stale state
+    /// (e.g. day rollover across 4 AM or modified card) by refreshing the active queue.
+    pub fn take_rate_recovered(&mut self) -> bool {
+        std::mem::take(&mut self.last_rate_recovered)
     }
 
     pub fn is_open(&self) -> bool {
@@ -304,6 +312,7 @@ impl AnkiService {
         rating: Rating,
         prefetched_cid: Option<i64>,
     ) -> Result<AdvanceResult, String> {
+        self.last_rate_recovered = false;
         let active_cid = self.current_card_id.ok_or("No active card to rate")?;
         if active_cid.0 != expected_cid {
             return Err(format!(
@@ -311,9 +320,11 @@ impl AnkiService {
                 active_cid.0, expected_cid
             ));
         }
+        // Clone rather than `.take()` so a failed `answer_card()` never leaves
+        // `current_states == None` and deadlocks subsequent taps.
         let states = self
             .current_states
-            .take()
+            .clone()
             .ok_or("No active scheduling states")?;
 
         let new_state = match rating {
@@ -339,21 +350,46 @@ impl AnkiService {
             from_queue: true,
         };
 
-        {
+        let answer_res = {
             let col = self.col.as_mut().ok_or("Collection not open")?;
             col.answer_card(&mut answer)
-                .map_err(|e| format!("Failed to answer card {}: {:?}", active_cid.0, e))?;
-        }
-        self.current_card_id = None;
-        println!(
-            "[ANKI] Rated card {} as {}",
-            active_cid.0,
-            rating_label(rating)
-        );
+        };
 
-        let adv = self.advance_after_mutation(prefetched_cid)?;
-        self.wal_checkpoint()?;
-        Ok(adv)
+        match answer_res {
+            Ok(_) => {
+                self.clear_active_card();
+                println!(
+                    "[ANKI] Rated card {} as {}",
+                    active_cid.0,
+                    rating_label(rating)
+                );
+                let adv = self.advance_after_mutation(prefetched_cid)?;
+                self.wal_checkpoint()?;
+                Ok(adv)
+            }
+            Err(e) => {
+                eprintln!(
+                    "[ANKI] answer_card({}) failed ({:?}); refreshing stale queue...",
+                    active_cid.0, e
+                );
+                match self.refresh_current_immediate() {
+                    Ok(adv) => {
+                        if let Err(cp_err) = self.wal_checkpoint() {
+                            eprintln!(
+                                "[ANKI] Warning: WAL checkpoint after rollover refresh failed: {}",
+                                cp_err
+                            );
+                        }
+                        self.last_rate_recovered = true;
+                        Ok(adv)
+                    }
+                    Err(refresh_err) => Err(format!(
+                        "Failed to answer card {}: {:?} (queue refresh failed: {})",
+                        active_cid.0, e, refresh_err
+                    )),
+                }
+            }
+        }
     }
 
     pub fn undo(&mut self) -> Result<AdvanceResult, String> {
@@ -839,5 +875,58 @@ mod tests {
 
         svc.close_collection();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rate_card_recovers_cleanly_after_card_modification_or_rollover() {
+        let (mut svc, _parent, child_id) = setup_service_with_decks();
+        let c1 = match svc.enter_deck(child_id).unwrap() {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected RenderImmediate, got {:?}", other),
+        };
+
+        // Simulate a day rollover / state drift while the card sits open on screen:
+        // change `c1` from New -> due Review so rslib's `current_state == answer.current_state`
+        // check fails with "card was modified".
+        {
+            let col = svc.collection_mut().unwrap();
+            col.storage
+                .db()
+                .execute_batch(&format!(
+                    "UPDATE cards SET type = 2, queue = 2, ivl = 5, due = 0, factor = 2500, mod = mod + 10 WHERE id = {};",
+                    c1
+                ))
+                .unwrap();
+        }
+
+        // First rate_card must recover by rebuilding stale queue instead of deadlocking
+        let recovered = svc
+            .rate_card(c1, Rating::Good, None)
+            .expect("rate_card must recover cleanly on stale card state");
+        assert!(
+            svc.take_rate_recovered(),
+            "service must signal stale-queue recovery to UI"
+        );
+        let refreshed_cid = match recovered {
+            AdvanceResult::RenderImmediate { current, .. } => current.card_id,
+            other => panic!("Expected RenderImmediate after stale recovery, got {:?}", other),
+        };
+        assert_eq!(svc.active_card_id(), Some(refreshed_cid));
+        assert!(svc.current_states.is_some());
+
+        // Subsequent rating on the refreshed card must succeed cleanly (never "No active scheduling states")
+        let next = svc
+            .rate_card(refreshed_cid, Rating::Good, None)
+            .expect("subsequent rate_card after recovery must succeed");
+        assert!(!svc.take_rate_recovered());
+        assert!(
+            matches!(
+                next,
+                AdvanceResult::RenderImmediate { .. }
+                    | AdvanceResult::PrefetchHit { .. }
+                    | AdvanceResult::DeckFinished { .. }
+            ),
+            "expected valid AdvanceResult after retry"
+        );
     }
 }

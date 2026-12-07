@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 3 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 4 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **8** | **8 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **9** | **9 / 39** |
 
 ---
 
@@ -117,7 +117,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/config.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit tests verify `\r`/`\n` sanitization, missing-file fallback path, read-only target returning `Err` without truncating existing `config.ini`, and `rg "let _ = .*config\.save"` returns 0 matches.
 
-- [ ] **P0-5: Fix `rate_card()` permanent review deadlock on day rollover / modified card**
+- [x] **P0-5: Fix `rate_card()` permanent review deadlock on day rollover / modified card**
   - **Scope**: In `src/anki/mod.rs:253-307`, borrow `&self.current_states` (or clone) instead of calling `.take()` before `col.answer_card(&mut answer)` succeeds; clear `current_card_id`/`current_states` only on `Ok`. On `answer_card` failure (e.g., `"card was modified"` after overnight sleep across 4 AM rollover), invalidate stale queue (`refresh_current_immediate()`), re-render the refreshed head card, and show a clear non-blocking notice in `src/ui/mod.rs` instead of silently logging and wedging the UI.
   - **Targets**: `src/anki/mod.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit test simulates a day rollover / card modification between `enter_deck()` and `rate_card()`, asserts `rate_card()` recovers cleanly without returning `"No active scheduling states"` on retry, and verifies subsequent rating succeeds.
