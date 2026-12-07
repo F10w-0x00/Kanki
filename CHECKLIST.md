@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 10 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 11 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **28** | **28 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **29** | **29 / 39** |
 
 ---
 
@@ -191,7 +191,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/{mod,settings_view,eink}.rs`, `src/ffi/{gtk,eink}.rs`
   - **Acceptance Criteria**: Switching focus between Email -> Password -> Server never flickers/closes OSK; switching language preserves unsaved server field text; `kb` syslog shows zero `ServiceUnknown` errors on keyboard open.
 
-- [ ] **P1-7: Fix `flipToAnswer()` raw-TeX race, `pending_card_script` queue & WebView pointer pass-through**
+- [x] **P1-7: Fix `flipToAnswer()` raw-TeX race, `pending_card_script` queue & WebView pointer pass-through**
   - **Scope**: Track `backReady` per group in `views/card.js`: if user flips while back MathJax is still rendering, keep back slot `visibility: hidden` until its MathJax callback completes, then reveal atomically and emit true `FLIP_DONE` elapsed time (zero raw TeX flash, zero fake `ms: 1`). Replace single-slot `pending_card_script: Option<String>` in `src/ui/mod.rs` with a `VecDeque<String>` command queue, defer `CARD_READY` script execution via `g_idle_add` (avoiding re-entrant `execute_script` inside `notify::title`), and drop redundant `PAGE_STATE` emit immediately before `RENDER_DONE`/`FLIP_DONE`. Only intercept WebView swipe/tap paging when `page_total > 1`, letting single-page interactive elements (`<details>`, `[hint:]`) receive taps cleanly, and adjust pagination overlap for tall display equations.
   - **Targets**: `views/card.js`, `src/ui/mod.rs`
   - **Acceptance Criteria**: `tools/test_card_engine.js` verifies flipping mid-back-render waits for atomic reveal and emits 1 `FLIP_DONE` (no duplicate `PAGE_STATE`); host test verifies queuing `renderImmediate` followed by `pageScroll` before `CARD_READY` preserves both in order.

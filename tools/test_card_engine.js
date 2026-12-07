@@ -440,4 +440,73 @@ assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-back'), 0);
 assert.strictEqual(jaxEnv.elements['card-a-front'].innerHTML, '');
 console.log('[PASS] Test 12: jax.Remove() runs before slot reuse and resetForExit()/showFinished() clear all 4 slots & timers.');
 
-console.log('=== ALL 12 CARD ENGINE UNIT TESTS PASSED ===');
+// Test 13: Mid-back-render flipToAnswer waits for atomic back MathJax reveal with 1 FLIP_DONE & no duplicate PAGE_STATE
+var asyncEnv = createMockEnv();
+var deferredBackCallbacks = [];
+var holdNextBack = false;
+var origQueue = asyncEnv.sandbox.MathJax.Hub.Queue;
+asyncEnv.sandbox.MathJax.Hub.Queue = function (task, cb) {
+    if (holdNextBack && task && task[2] && task[2].id === 'card-a-back') {
+        deferredBackCallbacks.push(function () {
+            origQueue(task, cb);
+        });
+        return;
+    }
+    origQueue(task, cb);
+};
+
+asyncEnv.titles.length = 0;
+asyncEnv.engine.renderImmediate({
+    current: { card_id: 601, question_html: '\\(a+b\\)', answer_html: '\\(c+d\\)', css: '' },
+    next: null
+});
+var renderTitles = asyncEnv.titles.slice(0);
+assert.strictEqual(
+    renderTitles.filter(function (t) { return t.indexOf('KA:RENDER_DONE:') === 0; }).length,
+    1,
+    'renderImmediate must emit exactly 1 RENDER_DONE'
+);
+assert.strictEqual(
+    renderTitles.filter(function (t) { return t.indexOf('KA:PAGE_STATE:') === 0; }).length,
+    0,
+    'renderImmediate must NOT emit redundant PAGE_STATE before RENDER_DONE'
+);
+
+// Hold back MathJax completion and flip mid-render
+holdNextBack = true;
+asyncEnv.titles.length = 0;
+asyncEnv.engine.flipToAnswer();
+assert.strictEqual(deferredBackCallbacks.length, 1, 'back MathJax render should be in flight');
+assert.strictEqual(
+    asyncEnv.elements['card-a-back'].style.visibility,
+    'hidden',
+    'back slot must remain visibility:hidden while MathJax is still typesetting'
+);
+assert.strictEqual(
+    asyncEnv.elements['slot-a-back'].className,
+    'slot-viewport offscreen',
+    'back viewport must not switch onscreen until MathJax finishes'
+);
+assert.strictEqual(
+    asyncEnv.titles.filter(function (t) { return t.indexOf('KA:FLIP_DONE:') === 0; }).length,
+    0,
+    'FLIP_DONE must NOT fire prematurely before back MathJax finishes'
+);
+
+// Complete back MathJax -> atomic reveal + 1 FLIP_DONE + 0 duplicate PAGE_STATE
+deferredBackCallbacks.shift()();
+assert.strictEqual(asyncEnv.elements['card-a-back'].style.visibility, 'visible');
+assert.strictEqual(asyncEnv.elements['slot-a-back'].className, 'slot-viewport');
+assert.strictEqual(
+    asyncEnv.titles.filter(function (t) { return t.indexOf('KA:FLIP_DONE:') === 0; }).length,
+    1,
+    'exactly 1 FLIP_DONE must fire upon atomic back reveal'
+);
+assert.strictEqual(
+    asyncEnv.titles.filter(function (t) { return t.indexOf('KA:PAGE_STATE:') === 0; }).length,
+    0,
+    'no redundant PAGE_STATE should accompany FLIP_DONE'
+);
+console.log('[PASS] Test 13: Mid-back-render flipToAnswer defers atomic reveal and emits 1 FLIP_DONE with 0 redundant PAGE_STATE.');
+
+console.log('=== ALL 13 CARD ENGINE UNIT TESTS PASSED ===');

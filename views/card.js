@@ -28,6 +28,11 @@
     var pendingBackRender = null;
     var pendingBackTimer = null;
     var pendingPrefetchTimer = null;
+    var backReady = { A: false, B: false };
+    var backInFlight = { A: false, B: false };
+    var pendingFlipReveal = null;
+    var lastEmittedPage = 0;
+    var lastEmittedTotal = 0;
 
     // DOM References
     var slotAFront = null;
@@ -668,6 +673,18 @@
     // 10. Discrete Zero-Bar Pagination (deterministic page stops, 0 intermediate drag frames)
     var currentPageIndex = 0;
 
+    function hasTallDisplayMath(vp, viewportH) {
+        if (!vp || !vp.querySelectorAll) return false;
+        var nodes = vp.querySelectorAll('.MathJax_Display');
+        if (!nodes || !nodes.length) return false;
+        var thresh = Math.floor(viewportH * 0.14);
+        for (var i = 0; i < nodes.length; i++) {
+            var nh = nodes[i].offsetHeight || nodes[i].scrollHeight || 0;
+            if (nh > thresh) return true;
+        }
+        return false;
+    }
+
     function getPaginationMetrics(vp) {
         if (!vp) return { step: 850, maxScroll: 0, total: 1 };
         var h = vp.clientHeight || 1200;
@@ -675,7 +692,9 @@
         if (sh <= h + 16) {
             return { step: h, maxScroll: 0, total: 1 };
         }
-        var step = Math.max(120, Math.floor(h * 0.85));
+        // Use wider 22% overlap when tall display equations exist so fractions/matrices are not split mid-line
+        var factor = hasTallDisplayMath(vp, h) ? 0.78 : 0.85;
+        var step = Math.max(120, Math.floor(h * factor));
         var maxScroll = Math.max(0, sh - h);
         var total = Math.floor((maxScroll + step - 1) / step) + 1;
         return { step: step, maxScroll: maxScroll, total: total };
@@ -692,15 +711,23 @@
         return { page: currentPageIndex + 1, total: m.total };
     }
 
+    function recordPageState(st) {
+        lastEmittedPage = st.page;
+        lastEmittedTotal = st.total;
+    }
+
     function resetPageIndex(vp) {
         currentPageIndex = 0;
         if (vp) vp.scrollTop = 0;
     }
 
-    function emitPageState() {
+    function emitPageState(force) {
         var vp = getActiveViewport();
         var st = computePageState(vp);
-        notifyHost('PAGE_STATE', st);
+        if (force || st.page !== lastEmittedPage || st.total !== lastEmittedTotal) {
+            recordPageState(st);
+            notifyHost('PAGE_STATE', st);
+        }
         return st;
     }
 
@@ -750,6 +777,8 @@
         }
 
         prefetchedCardId = 0; // Only mark ready after both sides finish rendering
+        backReady[inactiveGroup] = false;
+        backInFlight[inactiveGroup] = false;
         prefetchedCardCss = nextCard.css || '';
         prefetchedFrontRaw = nextCard.question_html || '';
         prefetchedBackRaw = nextCard.answer_html || '';
@@ -760,8 +789,11 @@
             if (expectedGen !== renderGen) return;
             renderIntoElement(bg.frontCard, prefetchedFrontRaw, expectedGen, false, function () {
                 if (expectedGen !== renderGen) return;
+                backInFlight[inactiveGroup] = true;
                 renderIntoElement(bg.backCard, prefetchedBackRaw, expectedGen, false, function () {
                     if (expectedGen !== renderGen) return;
+                    backInFlight[inactiveGroup] = false;
+                    backReady[inactiveGroup] = true;
                     prefetchedCardId = nextCard.card_id || 0;
                 });
             });
@@ -809,6 +841,11 @@
             var myGen = renderGen;
             cancelBackgroundWork();
             pendingBackRender = null;
+            pendingFlipReveal = null;
+            backReady.A = false;
+            backReady.B = false;
+            backInFlight.A = false;
+            backInFlight.B = false;
 
             if (!payload || !payload.current) {
                 CardEngine.showFinished(payload && payload.message);
@@ -835,7 +872,8 @@
             // Atomic e-ink reveal: keep front hidden during MathJax typesetting so raw TeX never ghosts!
             renderIntoElement(g.frontCard, activeFrontRaw, myGen, true, function (elapsedMs) {
                 if (myGen !== renderGen) return;
-                var st = emitPageState();
+                var st = computePageState(g.frontView);
+                recordPageState(st);
                 notifyHost('RENDER_DONE', {
                     card_id: activeCardId,
                     mode: 'immediate',
@@ -850,10 +888,25 @@
                 var backCid = activeCardId;
                 pendingBackRender = function () {
                     if (myGen !== renderGen || activeCardId !== backCid) return;
-                    renderIntoElement(g.backCard, backHtml, myGen, isFlipped, function () {
+                    backInFlight.A = true;
+                    backReady.A = false;
+                    renderIntoElement(g.backCard, backHtml, myGen, true, function () {
                         if (myGen !== renderGen || activeCardId !== backCid) return;
-                        if (isFlipped) {
-                            emitPageState();
+                        backInFlight.A = false;
+                        backReady.A = true;
+                        if (pendingFlipReveal && pendingFlipReveal.gen === myGen && pendingFlipReveal.cardId === backCid) {
+                            var flipT0 = pendingFlipReveal.startedAt;
+                            pendingFlipReveal = null;
+                            resetPageIndex(g.backView);
+                            setVisibleSlot(g.backView);
+                            var bst = computePageState(g.backView);
+                            recordPageState(bst);
+                            notifyHost('FLIP_DONE', {
+                                card_id: activeCardId,
+                                ms: nowMs() - flipT0,
+                                page: bst.page,
+                                total: bst.total
+                            });
                         }
                         schedulePrefetch(next, myGen);
                     });
@@ -869,17 +922,37 @@
             if (isFlipped || activeCardId === 0) return;
             var t0 = nowMs();
             isFlipped = true;
-            flushPendingBack();
             var g = getGroupSlots(activeGroup);
-            resetPageIndex(g.backView);
-            setVisibleSlot(g.backView);
-            var st = emitPageState();
-            notifyHost('FLIP_DONE', {
-                card_id: activeCardId,
-                ms: nowMs() - t0,
-                page: st.page,
-                total: st.total
-            });
+
+            if (backReady[activeGroup]) {
+                pendingFlipReveal = null;
+                resetPageIndex(g.backView);
+                if (g.backCard && g.backCard.style) g.backCard.style.visibility = 'visible';
+                setVisibleSlot(g.backView);
+                var st = computePageState(g.backView);
+                recordPageState(st);
+                notifyHost('FLIP_DONE', {
+                    card_id: activeCardId,
+                    ms: nowMs() - t0,
+                    page: st.page,
+                    total: st.total
+                });
+                return;
+            }
+
+            // Back MathJax is still rendering: keep back hidden until typeset finishes
+            // so raw TeX never flashes and FLIP_DONE reports true end-to-end latency.
+            if (g.backCard && g.backCard.style) {
+                g.backCard.style.visibility = 'hidden';
+            }
+            pendingFlipReveal = { gen: renderGen, cardId: activeCardId, startedAt: t0 };
+            if (!backInFlight[activeGroup]) {
+                if (pendingBackTimer) {
+                    clearTimeout(pendingBackTimer);
+                    pendingBackTimer = null;
+                }
+                flushPendingBack();
+            }
         },
 
         swapToPrefetched: function (payload) {
@@ -904,6 +977,7 @@
             var myGen = renderGen;
             cancelBackgroundWork();
             pendingBackRender = null;
+            pendingFlipReveal = null;
 
             activeGroup = (activeGroup === 'A') ? 'B' : 'A';
             isFlipped = false;
@@ -920,7 +994,8 @@
             g.backView.scrollTop = 0;
             setVisibleSlot(g.frontView);
 
-            var st = emitPageState();
+            var st = computePageState(g.frontView);
+            recordPageState(st);
             notifyHost('RENDER_DONE', {
                 card_id: activeCardId,
                 mode: 'prefetch_hit',
@@ -940,6 +1015,11 @@
             renderGen++;
             cancelBackgroundWork();
             pendingBackRender = null;
+            pendingFlipReveal = null;
+            backReady.A = false;
+            backReady.B = false;
+            backInFlight.A = false;
+            backInFlight.B = false;
             activeCardId = 0;
             prefetchedCardId = 0;
             activeFrontRaw = '';
@@ -953,13 +1033,20 @@
                 subEl.textContent = subtitle;
             }
             setVisibleSlot(slotFinished);
-            notifyHost('PAGE_STATE', { page: 1, total: 1 });
+            var finSt = { page: 1, total: 1 };
+            recordPageState(finSt);
+            notifyHost('PAGE_STATE', finSt);
         },
 
         resetForExit: function () {
             renderGen++;
             cancelBackgroundWork();
             pendingBackRender = null;
+            pendingFlipReveal = null;
+            backReady.A = false;
+            backReady.B = false;
+            backInFlight.A = false;
+            backInFlight.B = false;
             activeCardId = 0;
             prefetchedCardId = 0;
             activeCardCss = '';
@@ -971,6 +1058,8 @@
             prefetchedBackRaw = '';
             isFlipped = false;
             currentPageIndex = 0;
+            lastEmittedPage = 0;
+            lastEmittedTotal = 0;
             clearAllSlots();
             setVisibleSlot(null);
         },

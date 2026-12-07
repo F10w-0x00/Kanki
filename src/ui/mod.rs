@@ -34,9 +34,9 @@ use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
 use crate::logic::{
     is_primary_button_press, is_primary_button_release, js_safe_json, plan_choice_dialog_layout,
-    AutoRefreshCounter, CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker,
-    FocusTimerState, ModalGuard, TapDebouncer, CHOICE_DIALOG_PAD_X, CHOICE_DIALOG_PAD_Y,
-    CHOICE_DIALOG_W, OSK_FOCUS_OUT_DEBOUNCE_MS,
+    should_intercept_webview_paging, AutoRefreshCounter, CardGesture, CardScriptQueue,
+    DeviceLifecycleEvent, EndpointFallbackTracker, FocusTimerState, ModalGuard, TapDebouncer,
+    CHOICE_DIALOG_PAD_X, CHOICE_DIALOG_PAD_Y, CHOICE_DIALOG_W, OSK_FOCUS_OUT_DEBOUNCE_MS,
 };
 use crate::ui::deck_view::{DeckAction, DeckView, DECK_BANNER_RECT};
 use crate::ui::review_view::{
@@ -105,7 +105,8 @@ struct AppController {
     auto_refresh: AutoRefreshCounter,
     pending_refresh_timer: Option<guint>,
     settings_return_page: i32,
-    pending_card_script: Option<String>,
+    pending_card_scripts: CardScriptQueue,
+    card_script_flush_pending: bool,
 
     sync_rx: Option<Receiver<SyncOutcome>>,
     sync_cancel: Option<Arc<AtomicBool>>,
@@ -288,7 +289,8 @@ pub fn run_application() {
                 auto_refresh: AutoRefreshCounter::default(),
                 pending_refresh_timer: None,
                 settings_return_page: PAGE_DECKS,
-                pending_card_script: None,
+                pending_card_scripts: CardScriptQueue::default(),
+                card_script_flush_pending: false,
                 sync_rx: None,
                 sync_cancel: None,
                 sync_join: None,
@@ -364,19 +366,46 @@ pub fn run_application() {
 // ============================================================================
 
 fn run_card_js(script: &str) {
-    let wv = with_app(|app| {
-        if app.review_view.card_engine_ready {
-            Some(app.review_view.webview)
+    let action = with_app(|app| {
+        if app.review_view.card_engine_ready && app.pending_card_scripts.is_empty() {
+            (Some(app.review_view.webview), false)
         } else {
-            app.pending_card_script = Some(script.to_string());
-            None
+            app.pending_card_scripts.enqueue(script.to_string());
+            let need_idle =
+                app.review_view.card_engine_ready && !app.card_script_flush_pending;
+            if need_idle {
+                app.card_script_flush_pending = true;
+            }
+            (None, need_idle)
         }
+    });
+
+    if let Some((wv, need_idle)) = action {
+        if let Some(webview) = wv {
+            unsafe { exec_card_script(webview, script) };
+        } else if need_idle {
+            unsafe { g_idle_add(on_flush_card_scripts_idle, ptr::null_mut()) };
+        }
+    }
+}
+
+unsafe extern "C" fn on_flush_card_scripts_idle(_data: gpointer) -> gboolean {
+    let batch = with_app(|app| {
+        app.card_script_flush_pending = false;
+        if !app.review_view.card_engine_ready {
+            return None;
+        }
+        let scripts = app.pending_card_scripts.drain_all();
+        Some((app.review_view.webview, scripts))
     })
     .flatten();
 
-    if let Some(webview) = wv {
-        unsafe { exec_card_script(webview, script) };
+    if let Some((webview, scripts)) = batch {
+        for script in scripts {
+            exec_card_script(webview, &script);
+        }
     }
+    FALSE
 }
 
 fn push_card_config_to_webview() {
@@ -1850,20 +1879,26 @@ unsafe extern "C" fn on_review_bottom_release(
 }
 
 // GDK-level zero-bar swipe & tap-zone interception on WebKitWebView (0 drag frames!)
+// Single-page cards (page_total <= 1) pass pointer events through to WebKit so <details> & [hint:] work.
 unsafe extern "C" fn on_card_press(
     _w: *mut GtkWidget,
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
     if !is_valid_press_event(event) {
-        return TRUE;
+        return FALSE;
     }
-    with_app(|app| {
+    let intercept = with_app(|app| {
+        if !should_intercept_webview_paging(app.review_view.page_total) {
+            return false;
+        }
         if app.debouncer.allow() {
             app.review_view.on_card_press((*event).x, (*event).y);
         }
-    });
-    TRUE // Consume so WebKit never starts accidental text selection or inertial drag!
+        true
+    })
+    .unwrap_or(false);
+    if intercept { TRUE } else { FALSE }
 }
 
 unsafe extern "C" fn on_card_motion(
@@ -1871,7 +1906,9 @@ unsafe extern "C" fn on_card_motion(
     _event: *mut GdkEventMotion,
     _data: gpointer,
 ) -> gboolean {
-    TRUE // 0 intermediate drag repaints -> 0 e-ink ghosting!
+    let intercept = with_app_ref(|app| should_intercept_webview_paging(app.review_view.page_total))
+        .unwrap_or(false);
+    if intercept { TRUE } else { FALSE }
 }
 
 unsafe extern "C" fn on_card_release(
@@ -1880,10 +1917,19 @@ unsafe extern "C" fn on_card_release(
     _data: gpointer,
 ) -> gboolean {
     if !is_valid_release_event(event) {
-        return TRUE;
+        return FALSE;
     }
-    let gesture = with_app(|app| app.review_view.on_card_release((*event).x, (*event).y))
-        .unwrap_or(CardGesture::None);
+    let (intercept, gesture) = with_app(|app| {
+        if !should_intercept_webview_paging(app.review_view.page_total) {
+            app.review_view.clear_card_drag();
+            return (false, CardGesture::None);
+        }
+        (true, app.review_view.on_card_release((*event).x, (*event).y))
+    })
+    .unwrap_or((false, CardGesture::None));
+    if !intercept {
+        return FALSE;
+    }
     match gesture {
         CardGesture::PageNext => {
             run_card_js("if(window.CardEngine){window.CardEngine.pageScroll(1);}");
@@ -1929,14 +1975,17 @@ unsafe extern "C" fn on_card_title_notify(
     match action {
         "CARD_READY" => {
             println!("[CARD] Resident card canvas ready: {}", payload_str);
-            let pending = with_app(|app| {
+            // Defer config push & queued scripts via g_idle_add to avoid re-entrant
+            // webkit_web_view_execute_script inside notify::title.
+            let need_idle = with_app(|app| {
                 app.review_view.card_engine_ready = true;
-                app.pending_card_script.take()
+                let was_scheduled = app.card_script_flush_pending;
+                app.card_script_flush_pending = true;
+                !was_scheduled
             })
-            .flatten();
-            push_card_config_to_webview();
-            if let Some(script) = pending {
-                exec_card_script(web_view, &script);
+            .unwrap_or(false);
+            if need_idle {
+                g_idle_add(on_card_ready_idle, ptr::null_mut());
             }
         }
         "PAGE_STATE" | "RENDER_DONE" | "FLIP_DONE" => {
@@ -2005,6 +2054,11 @@ unsafe extern "C" fn on_card_title_notify(
         }
         _ => {}
     }
+}
+
+unsafe extern "C" fn on_card_ready_idle(_data: gpointer) -> gboolean {
+    push_card_config_to_webview();
+    on_flush_card_scripts_idle(ptr::null_mut())
 }
 
 unsafe extern "C" fn on_prefetch_miss_idle(_data: gpointer) -> gboolean {

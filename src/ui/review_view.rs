@@ -421,6 +421,10 @@ impl ReviewView {
         self.card_drag_start = Some((x, y));
     }
 
+    pub fn clear_card_drag(&mut self) {
+        self.card_drag_start = None;
+    }
+
     pub unsafe fn on_card_release(&mut self, x: f64, y: f64) -> CardGesture {
         let start = match self.card_drag_start.take() {
             Some(s) => s,

@@ -2,7 +2,7 @@
 //! - Built-in 20s iPhone Duo-style circular focus timer (blank hollow ring at 0s)
 //! - Auto-expanded paginated Deck Browser state & hit-testing
 //! - GDK-level zero-bar swipe & tap-zone gesture classifier
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -735,6 +735,50 @@ pub fn format_kindle_keyboard_open_arg(app_id: &str) -> String {
     format!("{}:abc:0", clean)
 }
 
+/// ============================================================================
+/// 11. FIFO Host->WebView Command Queue & Single-Page WebView Tap Passthrough
+/// ============================================================================
+pub const MAX_PENDING_CARD_SCRIPTS: usize = 64;
+
+/// FIFO queue holding Host->WebView JS commands until `CARD_READY` arrives and
+/// drained asynchronously via `g_idle_add` (avoiding dropped commands or re-entrancy).
+#[derive(Debug, Default, Clone)]
+pub struct CardScriptQueue {
+    queue: VecDeque<String>,
+}
+
+impl CardScriptQueue {
+    pub fn enqueue(&mut self, script: String) {
+        if self.queue.len() >= MAX_PENDING_CARD_SCRIPTS {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(script);
+    }
+
+    pub fn pop_front(&mut self) -> Option<String> {
+        self.queue.pop_front()
+    }
+
+    pub fn drain_all(&mut self) -> Vec<String> {
+        self.queue.drain(..).collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+}
+
+/// Only intercept WebView pointer events for discrete swipe/tap pagination when a
+/// card actually spans multiple screens (`page_total > 1`). Single-page cards pass
+/// taps through unmodified so `<details>`, `[hint:]`, and interactive elements work.
+pub fn should_intercept_webview_paging(page_total: u32) -> bool {
+    page_total > 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1077,5 +1121,30 @@ mod tests {
         let bounded = truncate_wrapped_message(&long_cjk, 984.0, 24.0, 2);
         assert!(bounded.ends_with("..."));
         assert!(estimate_wrapped_lines(&bounded, 984.0, 24.0) <= 2);
+    }
+
+    #[test]
+    fn card_script_queue_preserves_fifo_order_and_single_page_passes_taps_through() {
+        let mut q = CardScriptQueue::default();
+        assert!(q.is_empty());
+        q.enqueue("CardEngine.renderImmediate({current:{card_id:1}});".to_string());
+        q.enqueue("CardEngine.pageScroll(1);".to_string());
+        assert_eq!(q.len(), 2);
+
+        let drained = q.drain_all();
+        assert_eq!(
+            drained,
+            vec![
+                "CardEngine.renderImmediate({current:{card_id:1}});".to_string(),
+                "CardEngine.pageScroll(1);".to_string(),
+            ]
+        );
+        assert!(q.is_empty());
+
+        // Single-page cards must pass WebView taps through; multi-page cards intercept paging
+        assert!(!should_intercept_webview_paging(0));
+        assert!(!should_intercept_webview_paging(1));
+        assert!(should_intercept_webview_paging(2));
+        assert!(should_intercept_webview_paging(5));
     }
 }
