@@ -534,6 +534,62 @@ impl UiLang {
             Self::Zh => "Kindle 系统时间早于 1970 年（常见于电量耗尽后重启）。请先连接 Wi-Fi 同步设备时钟，再重新打开 Kanki。",
         }
     }
+
+    pub fn banner_sync_in_progress(self) -> &'static str {
+        match self {
+            Self::En => "Sync is in progress — tap Sync to cancel or wait.",
+            Self::Zh => "正在同步集合，请等待完成或点击「同步」取消。",
+        }
+    }
+
+    pub fn dialog_sync_busy_title(self) -> &'static str {
+        match self {
+            Self::En => "Sync in Progress",
+            Self::Zh => "正在同步集合",
+        }
+    }
+
+    pub fn dialog_sync_busy_body(self) -> &'static str {
+        match self {
+            Self::En => "A cloud sync is currently running. Would you like to cancel it or keep waiting?",
+            Self::Zh => "后台正在与云端同步集合，是否取消当前同步？",
+        }
+    }
+
+    pub fn btn_cancel_sync(self) -> &'static str {
+        match self {
+            Self::En => "Cancel Sync",
+            Self::Zh => "取消同步",
+        }
+    }
+
+    pub fn btn_keep_waiting(self) -> &'static str {
+        match self {
+            Self::En => "Keep Waiting",
+            Self::Zh => "继续等待",
+        }
+    }
+
+    pub fn banner_sync_cancelled(self) -> &'static str {
+        match self {
+            Self::En => "Sync cancelled.",
+            Self::Zh => "已取消同步。",
+        }
+    }
+
+    pub fn banner_sync_endpoint_reset(self) -> &'static str {
+        match self {
+            Self::En => "Sync failed; cached server endpoint reset — please retry.",
+            Self::Zh => "同步失败，已重置缓存同步节点，请重试。",
+        }
+    }
+
+    pub fn msg_login_saved_sync_later(self) -> &'static str {
+        match self {
+            Self::En => "Signed in! Token saved — tap Sync on Decks when ready.",
+            Self::Zh => "登录成功！Token 已保存，返回牌组后可点击同步。",
+        }
+    }
 }
 
 #[cfg(test)]

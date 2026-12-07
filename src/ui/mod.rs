@@ -14,7 +14,8 @@ use std::ffi::{CStr, CString};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
 
 use anki::scheduler::answering::Rating;
 
@@ -32,7 +33,7 @@ use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
 use crate::logic::{
     is_primary_button_press, is_primary_button_release, js_safe_json, CardGesture,
-    DeviceLifecycleEvent, TapDebouncer,
+    DeviceLifecycleEvent, EndpointFallbackTracker, ModalGuard, TapDebouncer,
 };
 use crate::ui::deck_view::{DeckAction, DeckView};
 use crate::ui::review_view::{exec_card_script, ReviewAction, ReviewStage, ReviewView};
@@ -53,9 +54,11 @@ const RESP_REFRESH: i32 = 3;
 const RESP_SETTINGS: i32 = 4;
 const RESP_FULL_DOWNLOAD: i32 = 10;
 const RESP_FULL_UPLOAD: i32 = 11;
+const RESP_CANCEL_SYNC: i32 = 20;
 
 static LAST_CARD_TOKEN: AtomicU64 = AtomicU64::new(0);
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static CHOICE_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 static LIFECYCLE_EVENTS: OnceLock<Mutex<VecDeque<DeviceLifecycleEvent>>> = OnceLock::new();
 
 struct ChoiceDialogState {
@@ -92,6 +95,9 @@ struct AppController {
     pending_card_script: Option<String>,
 
     sync_rx: Option<Receiver<SyncOutcome>>,
+    sync_cancel: Option<Arc<AtomicBool>>,
+    sync_join: Option<JoinHandle<()>>,
+    endpoint_fallback: EndpointFallbackTracker,
     login_rx: Option<Receiver<LoginOutcome>>,
     banner_clear_timer: Option<guint>,
     review_notice_timer: Option<guint>,
@@ -262,6 +268,9 @@ pub fn run_application() {
                 settings_return_page: PAGE_DECKS,
                 pending_card_script: None,
                 sync_rx: None,
+                sync_cancel: None,
+                sync_join: None,
+                endpoint_fallback: EndpointFallbackTracker::default(),
                 login_rx: None,
                 banner_clear_timer: None,
                 review_notice_timer: None,
@@ -424,7 +433,7 @@ fn show_review_notice(msg: &str, auto_clear_ms: u32) {
 }
 
 fn apply_advance_result(res: AdvanceResult) {
-    let script_opt = with_app(|app| {
+    let post = with_app(|app| {
         clear_review_notice_in(app);
         match res {
             AdvanceResult::PrefetchHit {
@@ -448,7 +457,6 @@ fn apply_advance_result(res: AdvanceResult) {
                 unsafe {
                     app.review_view.timer.start_front(on_focus_timer_tick);
                     app.review_view.queue_redraw_bars();
-                    gtk_notebook_set_current_page(app.notebook, PAGE_REVIEW);
                 }
 
                 let raw_payload = serde_json::json!({
@@ -457,10 +465,13 @@ fn apply_advance_result(res: AdvanceResult) {
                 })
                 .to_string();
                 let payload = js_safe_json(&raw_payload);
-                Some(format!(
-                    "if(window.CardEngine){{window.CardEngine.swapToPrefetched({});}}",
-                    payload
-                ))
+                (
+                    app.notebook,
+                    format!(
+                        "if(window.CardEngine){{window.CardEngine.swapToPrefetched({});}}",
+                        payload
+                    ),
+                )
             }
             AdvanceResult::RenderImmediate {
                 current,
@@ -482,7 +493,6 @@ fn apply_advance_result(res: AdvanceResult) {
                 unsafe {
                     app.review_view.timer.start_front(on_focus_timer_tick);
                     app.review_view.queue_redraw_bars();
-                    gtk_notebook_set_current_page(app.notebook, PAGE_REVIEW);
                 }
 
                 let raw_payload = serde_json::json!({
@@ -491,10 +501,13 @@ fn apply_advance_result(res: AdvanceResult) {
                 })
                 .to_string();
                 let payload = js_safe_json(&raw_payload);
-                Some(format!(
-                    "if(window.CardEngine){{window.CardEngine.renderImmediate({});}}",
-                    payload
-                ))
+                (
+                    app.notebook,
+                    format!(
+                        "if(window.CardEngine){{window.CardEngine.renderImmediate({});}}",
+                        payload
+                    ),
+                )
             }
             AdvanceResult::DeckFinished {
                 studied_today,
@@ -512,7 +525,6 @@ fn apply_advance_result(res: AdvanceResult) {
                 unsafe {
                     app.review_view.timer.hide();
                     app.review_view.queue_redraw_bars();
-                    gtk_notebook_set_current_page(app.notebook, PAGE_REVIEW);
                 }
 
                 let fallback_msg = app.config.language.studied_today_fallback();
@@ -520,16 +532,20 @@ fn apply_advance_result(res: AdvanceResult) {
                     serde_json::to_string(fallback_msg).unwrap_or_else(|_| "\"\"".to_string())
                 });
                 let msg_json = js_safe_json(&raw_msg_json);
-                Some(format!(
-                    "if(window.CardEngine){{window.CardEngine.showFinished({});}}",
-                    msg_json
-                ))
+                (
+                    app.notebook,
+                    format!(
+                        "if(window.CardEngine){{window.CardEngine.showFinished({});}}",
+                        msg_json
+                    ),
+                )
             }
         }
-    })
-    .flatten();
+    });
 
-    if let Some(script) = script_opt {
+    if let Some((notebook, script)) = post {
+        // Release APP RefCell borrow BEFORE switching notebook pages to avoid re-entrant borrow conflicts.
+        unsafe { gtk_notebook_set_current_page(notebook, PAGE_REVIEW) };
         run_card_js(&script);
     }
 }
@@ -540,7 +556,38 @@ fn handle_deck_action(action: DeckAction) {
         DeckAction::RefreshScreen => eink::trigger_full_refresh(),
         DeckAction::ExitApp => shutdown_cleanly(),
         DeckAction::OpenSettings => open_settings_page(PAGE_DECKS, None),
-        DeckAction::Sync => start_collection_sync(SyncMode::Normal),
+        DeckAction::Sync => {
+            let busy_ctx = with_app_ref(|app| {
+                if app.sync_rx.is_some() {
+                    Some((app.window, app.config.language, app.sync_cancel.clone()))
+                } else {
+                    None
+                }
+            })
+            .flatten();
+            if let Some((win, lang, cancel_opt)) = busy_ctx {
+                let picked = unsafe {
+                    run_choice_dialog(
+                        win,
+                        lang,
+                        lang.dialog_sync_busy_title(),
+                        lang.dialog_sync_busy_body(),
+                        &[
+                            (lang.btn_cancel_sync(), RESP_CANCEL_SYNC),
+                            (lang.btn_keep_waiting(), RESP_CANCEL),
+                        ],
+                    )
+                };
+                if picked == RESP_CANCEL_SYNC {
+                    if let Some(cancel) = cancel_opt {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
+                    show_deck_banner(lang.banner_sync_cancelled(), Some(3000));
+                }
+            } else {
+                start_collection_sync(SyncMode::Normal);
+            }
+        }
         DeckAction::PrevPage => {
             with_app(|app| {
                 if app.deck_view.state.prev_page() {
@@ -564,6 +611,9 @@ fn handle_deck_action(action: DeckAction) {
         DeckAction::SelectDeck(did) => {
             let lang = with_app_ref(|app| app.config.language).unwrap_or_default();
             let result = with_app(|app| {
+                if app.sync_rx.is_some() {
+                    return Err(app.config.language.banner_sync_in_progress().to_string());
+                }
                 if !app.anki.is_open() {
                     return Err(app.config.language.banner_db_not_open().to_string());
                 }
@@ -592,7 +642,7 @@ fn handle_review_action(action: ReviewAction) {
     match action {
         ReviewAction::None => {}
         ReviewAction::BackToDecks => {
-            let cp_err = with_app(|app| {
+            let back_info = with_app(|app| {
                 app.debouncer.record_transition();
                 clear_review_notice_in(app);
                 app.review_view.active_card_id = None;
@@ -612,16 +662,17 @@ fn handle_review_action(action: ReviewAction) {
                 }
                 unsafe {
                     app.deck_view.queue_redraw_all();
-                    gtk_notebook_set_current_page(app.notebook, PAGE_DECKS);
                 }
-                cp_err
-            })
-            .flatten();
-            run_card_js(
-                "if(window.CardEngine&&window.CardEngine.resetForExit){window.CardEngine.resetForExit();}",
-            );
-            if let Some(err) = cp_err {
-                show_deck_banner(&err, Some(5000));
+                (app.notebook, cp_err)
+            });
+            if let Some((notebook, cp_err)) = back_info {
+                unsafe { gtk_notebook_set_current_page(notebook, PAGE_DECKS) };
+                run_card_js(
+                    "if(window.CardEngine&&window.CardEngine.resetForExit){window.CardEngine.resetForExit();}",
+                );
+                if let Some(err) = cp_err {
+                    show_deck_banner(&err, Some(5000));
+                }
             }
             schedule_clean_refresh(450);
         }
@@ -726,15 +777,20 @@ fn handle_review_action(action: ReviewAction) {
 }
 
 fn open_settings_page(return_page: i32, custom_status: Option<&str>) {
-    with_app(|app| {
+    let widgets = with_app(|app| {
         app.settings_return_page = return_page;
         unsafe {
             app.settings_view.sync_from_config(&app.config, custom_status);
-            gtk_notebook_set_current_page(app.notebook, PAGE_SETTINGS);
-            // Clear initial entry focus so Kindle virtual keyboard only opens when tapping an input box
-            gtk_window_set_focus(app.window, ptr::null_mut());
         }
+        (app.window, app.notebook)
     });
+    if let Some((window, notebook)) = widgets {
+        unsafe {
+            gtk_notebook_set_current_page(notebook, PAGE_SETTINGS);
+            // Clear initial entry focus so Kindle virtual keyboard only opens when tapping an input box
+            gtk_window_set_focus(window, ptr::null_mut());
+        }
+    }
 }
 
 fn start_collection_sync(mode: SyncMode) {
@@ -754,7 +810,7 @@ fn start_collection_sync(mode: SyncMode) {
         let _ = std::fs::create_dir_all(&media_dir);
         app.anki.close_collection();
 
-        let rx = spawn_collection_sync(
+        let worker = spawn_collection_sync(
             col_path,
             media_dir,
             media_db,
@@ -763,7 +819,9 @@ fn start_collection_sync(mode: SyncMode) {
             mode,
             lang,
         );
-        app.sync_rx = Some(rx);
+        app.sync_rx = Some(worker.rx);
+        app.sync_cancel = Some(worker.cancel);
+        app.sync_join = worker.join;
         unsafe {
             g_timeout_add(120, on_sync_poll, ptr::null_mut());
         }
@@ -943,6 +1001,10 @@ unsafe fn run_choice_dialog(
     message: &str,
     buttons: &[(&str, i32)],
 ) -> i32 {
+    let Some(_modal_guard) = ModalGuard::try_enter(&CHOICE_DIALOG_OPEN) else {
+        eprintln!("[UI] Warning: nested run_choice_dialog({:?}) blocked while modal is active", title);
+        return RESP_CANCEL;
+    };
     let dlg_w: f64 = 760.0;
     let inner_w: f64 = dlg_w - 72.0;
     let msg_lines = if message.trim().is_empty() {
@@ -1064,7 +1126,7 @@ fn shutdown_cleanly() {
         return;
     }
     eink::close_keyboard();
-    let watcher = with_app(|app| {
+    let cleanup = with_app(|app| {
         unsafe {
             app.review_view.timer.hide();
             if let Some(id) = app.pending_refresh_timer.take() {
@@ -1080,6 +1142,11 @@ fn shutdown_cleanly() {
                 g_source_remove(id);
             }
         }
+        if let Some(cancel) = app.sync_cancel.take() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        let sync_join = app.sync_join.take();
+        app.sync_rx = None;
         if app.anki.is_open() {
             if let Err(e) = app.anki.wal_checkpoint() {
                 eprintln!("[ANKI] ERROR WAL checkpoint during shutdown: {}", e);
@@ -1087,11 +1154,16 @@ fn shutdown_cleanly() {
             app.anki.close_collection();
         }
         app.signal_pipe_fd = None;
-        app.lipc_watcher.take()
-    })
-    .flatten();
-    if let Some(mut w) = watcher {
-        w.stop();
+        (app.lipc_watcher.take(), sync_join)
+    });
+    if let Some((watcher, sync_join)) = cleanup {
+        if let Some(handle) = sync_join {
+            println!("[HOST] Waiting for cancelled sync worker to exit cleanly...");
+            let _ = handle.join();
+        }
+        if let Some(mut w) = watcher {
+            w.stop();
+        }
     }
     crate::posix::close_signal_pipe();
     unsafe { gtk_main_quit() };
@@ -1645,16 +1717,19 @@ unsafe extern "C" fn on_settings_top_release(
         .unwrap_or(false);
     if back {
         eink::close_keyboard();
-        with_app(|app| {
-            gtk_window_set_focus(app.window, ptr::null_mut());
+        let nav = with_app(|app| {
             let ret = app.settings_return_page;
             if ret == PAGE_DECKS {
                 app.deck_view.queue_redraw_all();
             } else if ret == PAGE_REVIEW && app.review_view.stage == ReviewStage::Unflipped {
                 app.review_view.timer.start_front(on_focus_timer_tick);
             }
-            gtk_notebook_set_current_page(app.notebook, ret);
+            (app.window, app.notebook, ret)
         });
+        if let Some((window, notebook, ret)) = nav {
+            gtk_window_set_focus(window, ptr::null_mut());
+            gtk_notebook_set_current_page(notebook, ret);
+        }
         schedule_clean_refresh(450);
     }
     TRUE
@@ -1724,10 +1799,9 @@ unsafe fn handle_settings_action(action: SettingsAction) {
         SettingsAction::None => {}
         SettingsAction::Login => {
             eink::close_keyboard();
-            with_app(|app| {
-                gtk_window_set_focus(app.window, ptr::null_mut());
+            let win = with_app(|app| {
                 if app.login_rx.is_some() {
-                    return;
+                    return app.window;
                 }
                 let lang = app.config.language;
                 let (user, pass, srv) = app.settings_view.read_credentials();
@@ -1735,14 +1809,18 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                     .set_status_for_config(&app.config, Some(lang.msg_signing_in()));
                 app.login_rx = Some(spawn_login(user, pass, srv, lang));
                 g_timeout_add(120, on_login_poll, ptr::null_mut());
+                app.window
             });
+            if let Some(window) = win {
+                gtk_window_set_focus(window, ptr::null_mut());
+            }
         }
         SettingsAction::SaveServer => {
             eink::close_keyboard();
-            with_app(|app| {
-                gtk_window_set_focus(app.window, ptr::null_mut());
+            let win = with_app(|app| {
                 let (_, _, srv) = app.settings_view.read_credentials();
                 app.config.set_custom_sync_server(&srv);
+                app.endpoint_fallback.record_success();
                 let msg = match app.config.save() {
                     Ok(()) => app.config.language.msg_server_saved(),
                     Err(e) => {
@@ -1751,13 +1829,17 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                     }
                 };
                 app.settings_view.sync_from_config(&app.config, Some(msg));
+                app.window
             });
+            if let Some(window) = win {
+                gtk_window_set_focus(window, ptr::null_mut());
+            }
         }
         SettingsAction::Logout => {
             eink::close_keyboard();
-            with_app(|app| {
-                gtk_window_set_focus(app.window, ptr::null_mut());
+            let win = with_app(|app| {
                 app.config.clear_sync_auth();
+                app.endpoint_fallback.record_success();
                 let msg = match app.config.save() {
                     Ok(()) => app.config.language.msg_signed_out(),
                     Err(e) => {
@@ -1767,7 +1849,11 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 };
                 app.settings_view.clear_password_entry();
                 app.settings_view.set_status_for_config(&app.config, Some(msg));
+                app.window
             });
+            if let Some(window) = win {
+                gtk_window_set_focus(window, ptr::null_mut());
+            }
         }
         SettingsAction::FontDown => {
             with_app(|app| {
@@ -1799,10 +1885,9 @@ unsafe fn handle_settings_action(action: SettingsAction) {
         }
         SettingsAction::SetLang(new_lang) => {
             eink::close_keyboard();
-            let changed = with_app(|app| {
-                gtk_window_set_focus(app.window, ptr::null_mut());
+            let res = with_app(|app| {
                 if app.config.language == new_lang {
-                    return false;
+                    return (app.window, false);
                 }
                 app.config.language = new_lang;
                 let save_status = match app.config.save() {
@@ -1816,11 +1901,13 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 app.deck_view.queue_redraw_all();
                 app.review_view.queue_redraw_bars();
                 println!("[CONFIG] Switched UI language -> {}", new_lang.as_code());
-                true
-            })
-            .unwrap_or(false);
-            if changed {
-                push_card_config_to_webview();
+                (app.window, true)
+            });
+            if let Some((window, changed)) = res {
+                gtk_window_set_focus(window, ptr::null_mut());
+                if changed {
+                    push_card_config_to_webview();
+                }
             }
         }
     }
@@ -1846,30 +1933,53 @@ unsafe extern "C" fn on_login_poll(_data: gpointer) -> gboolean {
 
     match outcome {
         None | Some(None) => TRUE, // Keep polling
-        Some(Some(LoginOutcome::Success { hkey, sync_server })) => {
-            let saved_ok = with_app(|app| {
+        Some(Some(LoginOutcome::Success {
+            hkey,
+            sync_server,
+            new_endpoint,
+        })) => {
+            let post = with_app(|app| {
                 app.config.hkey = hkey;
                 app.config.set_custom_sync_server(&sync_server);
-                app.config.sync_endpoint_cache.clear();
+                if let Some(ep) = new_endpoint {
+                    let clean = crate::config::sanitize_ini_value(&ep);
+                    if !clean.is_empty() {
+                        app.config.sync_endpoint_cache = clean;
+                    }
+                }
+                app.endpoint_fallback.record_success();
                 app.settings_view.clear_password_entry();
+                let cur_page = gtk_notebook_get_current_page(app.notebook);
                 match app.config.save() {
                     Ok(()) => {
-                        let msg = app.config.language.msg_login_success();
-                        app.settings_view.sync_from_config(&app.config, Some(msg));
-                        gtk_notebook_set_current_page(app.notebook, PAGE_DECKS);
-                        true
+                        if cur_page == PAGE_REVIEW {
+                            // Never hijack an active Review session if user returned to cards mid-login
+                            let msg = app.config.language.msg_login_saved_sync_later();
+                            app.settings_view.sync_from_config(&app.config, Some(msg));
+                            Some((app.notebook, false, Some(msg)))
+                        } else {
+                            app.review_view.timer.hide();
+                            let msg = app.config.language.msg_login_success();
+                            app.settings_view.sync_from_config(&app.config, Some(msg));
+                            Some((app.notebook, true, None))
+                        }
                     }
                     Err(e) => {
                         eprintln!("[CONFIG] ERROR save login token failed: {}", e);
                         let err_msg = app.config.language.err_config_save();
                         app.settings_view.sync_from_config(&app.config, Some(err_msg));
-                        false
+                        None
                     }
                 }
             })
-            .unwrap_or(false);
-            if saved_ok {
-                start_collection_sync(SyncMode::Normal);
+            .flatten();
+            if let Some((notebook, start_sync_now, review_notice)) = post {
+                if start_sync_now {
+                    gtk_notebook_set_current_page(notebook, PAGE_DECKS);
+                    start_collection_sync(SyncMode::Normal);
+                } else if let Some(msg) = review_notice {
+                    show_review_notice(msg, 4500);
+                }
             }
             FALSE
         }
@@ -1889,22 +1999,30 @@ unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
         Some(rx) => match rx.try_recv() {
             Ok(res) => {
                 app.sync_rx = None;
-                Some(res)
+                app.sync_cancel = None;
+                let join = app.sync_join.take();
+                Some((res, join))
             }
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
                 app.sync_rx = None;
-                Some(SyncOutcome::Error(
-                    app.config.language.err_sync_thread().to_string(),
+                app.sync_cancel = None;
+                let join = app.sync_join.take();
+                Some((
+                    SyncOutcome::Error(app.config.language.err_sync_thread().to_string()),
+                    join,
                 ))
             }
         },
-        None => Some(SyncOutcome::Error(String::new())),
+        None => Some((SyncOutcome::Error(String::new()), None)),
     });
 
     match outcome {
         None | Some(None) => TRUE, // Still running in background worker
-        Some(Some(res)) => {
+        Some(Some((res, sync_join))) => {
+            if let Some(handle) = sync_join {
+                let _ = handle.join();
+            }
             // Reopen main-thread collection and refresh deck browser
             with_app(|app| {
                 let (col_path, media_dir, media_db) = app.config.get_resolved_collection_paths();
@@ -1927,11 +2045,39 @@ unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
                     message,
                     new_endpoint,
                 } => {
+                    with_app(|app| app.endpoint_fallback.record_success());
                     persist_redirected_endpoint(new_endpoint);
                     show_deck_banner(&message, Some(4000));
                 }
+                SyncOutcome::Cancelled => {
+                    let msg = with_app_ref(|app| app.config.language.banner_sync_cancelled())
+                        .unwrap_or("Sync cancelled.");
+                    show_deck_banner(msg, Some(3000));
+                }
                 SyncOutcome::Error(err) => {
-                    if !err.is_empty() {
+                    let fallback_msg = with_app(|app| {
+                        let has_cached = !app.config.sync_endpoint_cache.trim().is_empty();
+                        if app.endpoint_fallback.record_error(has_cached)
+                            && app.config.clear_sync_endpoint_cache()
+                        {
+                            println!(
+                                "[SYNC] Repeated errors on cached shard; falling back to {:?}",
+                                app.config.effective_sync_server()
+                            );
+                            if let Err(save_err) = app.config.save() {
+                                eprintln!(
+                                    "[CONFIG] ERROR saving endpoint fallback reset: {}",
+                                    save_err
+                                );
+                            }
+                            return Some(app.config.language.banner_sync_endpoint_reset());
+                        }
+                        None
+                    })
+                    .flatten();
+                    if let Some(reset_msg) = fallback_msg {
+                        show_deck_banner(reset_msg, Some(6000));
+                    } else if !err.is_empty() {
                         eprintln!("[SYNC] UI banner error: {}", err);
                         show_deck_banner(&err, Some(6000));
                     }
@@ -1942,6 +2088,7 @@ unsafe extern "C" fn on_sync_poll(_data: gpointer) -> gboolean {
                     server_message,
                     new_endpoint,
                 } => {
+                    with_app(|app| app.endpoint_fallback.record_success());
                     persist_redirected_endpoint(new_endpoint);
                     let ctx = with_app_ref(|app| (app.window, app.config.language));
                     if let Some((win, lang)) = ctx {

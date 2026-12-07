@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 1 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 2 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **18** | **18 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **19** | **19 / 39** |
 
 ---
 
@@ -201,7 +201,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/anki/mod.rs`
   - **Acceptance Criteria**: Unit test enters Deck A -> switches to Deck B -> asserts `can_undo() == false` and `col.mod` is unchanged on read-only enter/exit -> rates 1 card in Deck B -> asserts `can_undo() == true` -> calls `undo()` -> asserts Deck B card is restored without jumping back to Deck A.
 
-- [ ] **P1-9: Harden sync concurrency, endpoint fallback, 308 redirects, password zeroization & modal safety**
+- [x] **P1-9: Harden sync concurrency, endpoint fallback, 308 redirects, password zeroization & modal safety**
   - **Scope**: Guard `ExitApp` / `on_window_destroy` / `SelectDeck` while `sync_rx.is_some()` (showing status or offering user-triggered sync cancel via `AbortHandle` and joining worker cleanly before exit). Add automatic fallback to `sync_server` (or `https://sync.ankiweb.net/`) and clear `sync_endpoint_cache` on repeated connection error or explicit "Save Server" tap (even when blank). Retry 308 Permanent Redirects in `sync_login` and `FullDownload`/`FullUpload`. Zeroize both `password` and trimmed `pass` buffers (`zeroize` crate or manual volatile wipe before drop). Prevent `on_login_poll` from hijacking an active Review session (stop timer cleanly or defer sync until on Decks), guard `run_choice_dialog` against nested `CHOICE_DIALOG` overwrite, and release `APP` `RefCell` borrow before `gtk_notebook_set_current_page`/`gtk_window_set_focus`.
   - **Targets**: `src/anki/sync.rs`, `src/config.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit tests verify `sync_endpoint_cache` resets on Save Server with blank input and on fallback trigger, password wipe helper zeroes bytes, and nested dialog guard prevents clobbering an open modal.

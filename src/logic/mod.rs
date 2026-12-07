@@ -3,6 +3,7 @@
 //! - Auto-expanded paginated Deck Browser state & hit-testing
 //! - GDK-level zero-bar swipe & tap-zone gesture classifier
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::anki::DeckItem;
@@ -368,6 +369,64 @@ impl TapDebouncer {
     }
 }
 
+/// ============================================================================
+/// 7. Sync Endpoint Fallback Tracker & Re-Entrant Modal Dialog Guard
+/// ============================================================================
+pub const ENDPOINT_FALLBACK_ERROR_THRESHOLD: u32 = 2;
+
+/// Tracks consecutive sync failures against a cached redirected shard endpoint and
+/// triggers automatic fallback to `sync_server` / default AnkiWeb after repeated errors.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EndpointFallbackTracker {
+    consecutive_errors: u32,
+}
+
+impl EndpointFallbackTracker {
+    pub fn record_success(&mut self) {
+        self.consecutive_errors = 0;
+    }
+
+    /// Record a sync failure. Returns `true` when `has_cached_endpoint` is true and
+    /// consecutive errors reached the fallback threshold (resetting counter on trigger).
+    pub fn record_error(&mut self, has_cached_endpoint: bool) -> bool {
+        if !has_cached_endpoint {
+            self.consecutive_errors = 0;
+            return false;
+        }
+        self.consecutive_errors = self.consecutive_errors.saturating_add(1);
+        if self.consecutive_errors >= ENDPOINT_FALLBACK_ERROR_THRESHOLD {
+            self.consecutive_errors = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// RAII re-entrancy guard ensuring nested modal calls cannot clobber an active dialog.
+pub struct ModalGuard {
+    flag: &'static AtomicBool,
+}
+
+impl ModalGuard {
+    pub fn try_enter(flag: &'static AtomicBool) -> Option<Self> {
+        if flag
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            Some(Self { flag })
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for ModalGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,6 +581,42 @@ mod tests {
         assert!(
             debouncer.allow_at(t0 + Duration::from_millis(500)),
             "500ms normal tap must pass"
+        );
+    }
+
+    #[test]
+    fn endpoint_fallback_tracker_triggers_on_repeated_cached_errors_and_resets() {
+        let mut tracker = EndpointFallbackTracker::default();
+        assert!(!tracker.record_error(false));
+        assert!(!tracker.record_error(false));
+
+        assert!(!tracker.record_error(true), "first error should not immediately reset");
+        tracker.record_success();
+        assert!(!tracker.record_error(true), "success resets consecutive error counter");
+        assert!(
+            tracker.record_error(true),
+            "second consecutive error against cached shard must trigger fallback"
+        );
+        assert!(
+            !tracker.record_error(true),
+            "counter resets cleanly after triggering fallback"
+        );
+    }
+
+    #[test]
+    fn modal_guard_blocks_nested_entry_and_releases_on_drop() {
+        static TEST_MODAL: AtomicBool = AtomicBool::new(false);
+        {
+            let _outer = ModalGuard::try_enter(&TEST_MODAL)
+                .expect("outer modal guard must succeed");
+            assert!(
+                ModalGuard::try_enter(&TEST_MODAL).is_none(),
+                "nested modal entry must be rejected without clobbering active dialog"
+            );
+        }
+        assert!(
+            ModalGuard::try_enter(&TEST_MODAL).is_some(),
+            "modal guard must allow re-entry after outer dialog drops"
         );
     }
 }

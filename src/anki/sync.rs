@@ -2,22 +2,70 @@
 //! Runs strictly on a spawned OS thread with an isolated single-thread tokio runtime so the
 //! GTK2 main loop NEVER freezes during network operations.
 use std::fs;
+use std::future::Future;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{compiler_fence, AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::thread;
-use std::time::Duration;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anki::collection::CollectionBuilder;
+use anki::collection::{Collection, CollectionBuilder};
 use anki::error::{AnkiError, NetworkErrorKind, SyncErrorKind};
+use anki::storage::SchemaVersion;
 use anki::sync::collection::normal::SyncActionRequired;
 use anki::sync::collection::protocol::{EmptyInput, SyncProtocol};
+use anki::sync::collection::upload::{check_upload_limit, UploadResponse};
 use anki::sync::http_client::HttpSyncClient;
-use anki::sync::login::SyncAuth;
-use anki::sync::request::IntoSyncRequest;
+use anki::sync::login::{HostKeyRequest, SyncAuth};
+use anki::sync::request::{IntoSyncRequest, MAXIMUM_SYNC_PAYLOAD_BYTES_UNCOMPRESSED};
 
 use crate::anki::{checkpoint_collection_wal, configure_sqlite_pragmas};
+use crate::config::sanitize_ini_value;
 use crate::i18n::UiLang;
+
+const MAX_REDIRECT_HOPS: usize = 3;
+const HTTP_STATUS_PERMANENT_REDIRECT: u16 = 308;
+
+/// Handle returned to the UI controller for tracking, cancelling, and cleanly joining
+/// an in-flight background sync worker.
+pub struct SyncWorkerHandle {
+    pub rx: Receiver<SyncOutcome>,
+    pub cancel: Arc<AtomicBool>,
+    pub join: Option<JoinHandle<()>>,
+}
+
+/// Overwrite a `String`'s backing heap bytes with zeros using volatile writes + a `SeqCst`
+/// compiler fence so optimizing compilers cannot elide clearing in-memory credentials.
+pub fn zeroize_string(secret: &mut String) {
+    // SAFETY: `as_bytes_mut()` provides exclusive mutable access to valid initialized
+    // bytes owned by `secret`; writing 0u8 preserves valid UTF-8 before `clear()`.
+    unsafe {
+        let bytes = secret.as_bytes_mut();
+        for b in bytes.iter_mut() {
+            std::ptr::write_volatile(b, 0);
+        }
+    }
+    compiler_fence(Ordering::SeqCst);
+    secret.clear();
+}
+
+struct SecretString(String);
+
+impl SecretString {
+    fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        zeroize_string(&mut self.0);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncMode {
@@ -38,12 +86,17 @@ pub enum SyncOutcome {
         server_message: String,
         new_endpoint: Option<String>,
     },
+    Cancelled,
     Error(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginOutcome {
-    Success { hkey: String, sync_server: String },
+    Success {
+        hkey: String,
+        sync_server: String,
+        new_endpoint: Option<String>,
+    },
     Error(String),
 }
 
@@ -77,13 +130,237 @@ pub fn parse_endpoint_url(endpoint: Option<&str>) -> Result<Option<reqwest::Url>
 
 fn build_sync_client(total_timeout: Option<Duration>) -> Result<reqwest::Client, reqwest::Error> {
     // Matches official Anki rslib (`backend/mod.rs`): HTTP/1.1 avoids nginx HTTP/2 proxy streaming issues.
+    // Disable automatic redirects so HTTP 308 shard redirects are captured, sanitized, cached, and replayed cleanly.
     let mut builder = reqwest::Client::builder()
         .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(30));
     if let Some(t) = total_timeout {
         builder = builder.timeout(t);
     }
     builder.build()
+}
+
+struct Cancellable<F> {
+    fut: F,
+    cancel: Arc<AtomicBool>,
+    poll_sleep: Pin<Box<tokio::time::Sleep>>,
+}
+
+impl<F: Future> Future for Cancellable<F> {
+    type Output = Result<F::Output, ()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `fut` is structurally pinned and never moved out; `cancel` and `poll_sleep` are `Unpin`.
+        let this = unsafe { self.get_unchecked_mut() };
+        if this.cancel.load(Ordering::Relaxed) {
+            return Poll::Ready(Err(()));
+        }
+        let fut = unsafe { Pin::new_unchecked(&mut this.fut) };
+        if let Poll::Ready(val) = fut.poll(cx) {
+            return Poll::Ready(Ok(val));
+        }
+        if this.poll_sleep.as_mut().poll(cx).is_ready() {
+            if this.cancel.load(Ordering::Relaxed) {
+                return Poll::Ready(Err(()));
+            }
+            let next = tokio::time::Instant::now() + Duration::from_millis(150);
+            this.poll_sleep.as_mut().reset(next);
+            let _ = this.poll_sleep.as_mut().poll(cx);
+        }
+        Poll::Pending
+    }
+}
+
+/// Run an async sync future while watching `cancel` every 150ms (only while active;
+/// zero `Send`/`'static` requirement so `&mut Collection` can be cleanly rolled back on cancel).
+async fn run_cancellable<F: Future>(cancel: Arc<AtomicBool>, fut: F) -> Result<F::Output, ()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(());
+    }
+    Cancellable {
+        fut,
+        cancel,
+        poll_sleep: Box::pin(tokio::time::sleep(Duration::from_millis(150))),
+    }
+    .await
+}
+
+async fn login_with_redirects(
+    user: &str,
+    pass: &str,
+    initial_endpoint: Option<reqwest::Url>,
+    client: reqwest::Client,
+) -> Result<(String, Option<String>), AnkiError> {
+    let mut endpoint = initial_endpoint;
+    let mut redirected_to: Option<String> = None;
+
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        let auth = SyncAuth {
+            hkey: String::new(),
+            endpoint: endpoint.clone(),
+            io_timeout_secs: Some(30),
+        };
+        let server = HttpSyncClient::new(auth, client.clone());
+        let req = HostKeyRequest {
+            username: user.to_string(),
+            password: pass.to_string(),
+        }
+        .try_into_sync_request()
+        .map_err(|e| AnkiError::JsonError {
+            info: e.to_string(),
+        })?;
+        match server.host_key(req).await {
+            Ok(resp) => {
+                let parsed = resp.json()?;
+                return Ok((parsed.key, redirected_to));
+            }
+            Err(http_err)
+                if http_err.code.as_u16() == HTTP_STATUS_PERMANENT_REDIRECT
+                    && hop < MAX_REDIRECT_HOPS =>
+            {
+                let loc = sanitize_ini_value(&http_err.context);
+                let next_url = parse_endpoint_url(Some(&loc))
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| AnkiError::from(http_err))?;
+                println!("[SYNC] Login followed 308 redirect -> {}", next_url);
+                redirected_to = Some(next_url.to_string());
+                endpoint = Some(next_url);
+            }
+            Err(http_err) => return Err(AnkiError::from(http_err)),
+        }
+    }
+
+    Err(AnkiError::JsonError {
+        info: "too many 308 redirects during login".to_string(),
+    })
+}
+
+async fn download_with_redirects(
+    auth: SyncAuth,
+    client: reqwest::Client,
+) -> Result<(Vec<u8>, Option<String>), AnkiError> {
+    let mut cur_auth = auth;
+    let mut redirected_to: Option<String> = None;
+
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        let req = EmptyInput::default()
+            .try_into_sync_request()
+            .map_err(|e| AnkiError::JsonError {
+                info: e.to_string(),
+            })?;
+        let server = HttpSyncClient::new(cur_auth.clone(), client.clone());
+        match server.download(req).await {
+            Ok(resp) => return Ok((resp.data, redirected_to)),
+            Err(http_err)
+                if http_err.code.as_u16() == HTTP_STATUS_PERMANENT_REDIRECT
+                    && hop < MAX_REDIRECT_HOPS =>
+            {
+                let loc = sanitize_ini_value(&http_err.context);
+                let next_url = parse_endpoint_url(Some(&loc))
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| AnkiError::from(http_err))?;
+                println!("[SYNC] FullDownload followed 308 redirect -> {}", next_url);
+                redirected_to = Some(next_url.to_string());
+                cur_auth.endpoint = Some(next_url);
+            }
+            Err(http_err) => return Err(AnkiError::from(http_err)),
+        }
+    }
+
+    Err(AnkiError::JsonError {
+        info: "too many 308 redirects during full download".to_string(),
+    })
+}
+
+/// Mirror `anki::collection::Collection::before_upload()` before closing as Schema V18
+/// so `FullUpload` can execute with 308 redirect retries and cancellation cleanly.
+pub(crate) fn prepare_collection_for_upload(col: &Collection) -> Result<(), String> {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| format!("System clock error before upload: {}", e))?
+        .as_millis() as i64;
+    let db = col.storage.db();
+    let sql = format!(
+        "BEGIN EXCLUSIVE; \
+         DELETE FROM graves; \
+         UPDATE notes SET usn = 0 WHERE usn = -1; \
+         UPDATE cards SET usn = 0 WHERE usn = -1; \
+         UPDATE revlog SET usn = 0 WHERE usn = -1; \
+         UPDATE tags SET usn = 0 WHERE usn != 0; \
+         UPDATE deck_config SET usn = 0 WHERE usn != 0; \
+         UPDATE decks SET usn = 0 WHERE usn != 0; \
+         UPDATE notetypes SET usn = 0 WHERE usn != 0; \
+         UPDATE col SET usn = usn + 1, scm = {now}, ls = {now}; \
+         COMMIT; \
+         PRAGMA optimize;",
+        now = now_ms
+    );
+    if let Err(e) = db.execute_batch(&sql) {
+        if !db.is_autocommit() {
+            let _ = db.execute_batch("ROLLBACK;");
+        }
+        return Err(format!("Failed to prepare collection for upload: {:?}", e));
+    }
+    Ok(())
+}
+
+async fn upload_with_redirects(
+    auth: SyncAuth,
+    client: reqwest::Client,
+    col_data: Vec<u8>,
+) -> Result<Option<String>, AnkiError> {
+    let mut cur_auth = auth;
+    let mut redirected_to: Option<String> = None;
+
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        let server = HttpSyncClient::new(cur_auth.clone(), client.clone());
+        if server.endpoint.as_str().contains("ankiweb") {
+            check_upload_limit(
+                col_data.len(),
+                *MAXIMUM_SYNC_PAYLOAD_BYTES_UNCOMPRESSED as usize,
+            )?;
+        }
+        let req = col_data
+            .clone()
+            .try_into_sync_request()
+            .map_err(|e| AnkiError::JsonError {
+                info: e.to_string(),
+            })?;
+        match server.upload(req).await {
+            Ok(resp) => match resp.upload_response() {
+                UploadResponse::Ok => return Ok(redirected_to),
+                UploadResponse::Err(msg) => {
+                    return Err(AnkiError::SyncError {
+                        source: anki::error::SyncError {
+                            info: msg,
+                            kind: SyncErrorKind::ServerMessage,
+                        },
+                    });
+                }
+            },
+            Err(http_err)
+                if http_err.code.as_u16() == HTTP_STATUS_PERMANENT_REDIRECT
+                    && hop < MAX_REDIRECT_HOPS =>
+            {
+                let loc = sanitize_ini_value(&http_err.context);
+                let next_url = parse_endpoint_url(Some(&loc))
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| AnkiError::from(http_err))?;
+                println!("[SYNC] FullUpload followed 308 redirect -> {}", next_url);
+                redirected_to = Some(next_url.to_string());
+                cur_auth.endpoint = Some(next_url);
+            }
+            Err(http_err) => return Err(AnkiError::from(http_err)),
+        }
+    }
+
+    Err(AnkiError::JsonError {
+        info: "too many 308 redirects during full upload".to_string(),
+    })
 }
 
 pub fn format_sync_error(lang: UiLang, action: &str, err: &AnkiError) -> String {
@@ -154,23 +431,35 @@ pub fn spawn_login(
 
 fn run_login_blocking(
     username: String,
-    mut password: String,
+    password: String,
     sync_server: String,
     lang: UiLang,
 ) -> LoginOutcome {
+    let raw_password = SecretString(password);
     let user = username.trim();
-    let pass = password.trim().to_string();
-    if user.is_empty() || pass.is_empty() {
-        password.clear();
+    let pass = SecretString(raw_password.as_str().trim().to_string());
+    drop(raw_password);
+
+    if user.is_empty() || pass.as_str().is_empty() {
         return LoginOutcome::Error(lang.err_empty_credentials().to_string());
     }
 
-    let endpoint_clean = normalize_endpoint(Some(&sync_server));
+    let endpoint_url = match parse_endpoint_url(Some(&sync_server)) {
+        Ok(u) => u,
+        Err(msg) => {
+            eprintln!("[SYNC] ERROR invalid login endpoint {:?}: {}", sync_server, msg);
+            return LoginOutcome::Error(lang.err_invalid_server().to_string());
+        }
+    };
+    let endpoint_label = endpoint_url
+        .as_ref()
+        .map(|u| u.as_str())
+        .unwrap_or("https://sync.ankiweb.net/")
+        .to_string();
 
     let client = match build_sync_client(Some(Duration::from_secs(30))) {
         Ok(c) => c,
         Err(e) => {
-            password.clear();
             eprintln!("[SYNC] ERROR login client build: {:?}", e);
             return LoginOutcome::Error(lang.err_http_client().to_string());
         }
@@ -182,7 +471,6 @@ fn run_login_blocking(
     {
         Ok(r) => r,
         Err(e) => {
-            password.clear();
             eprintln!("[SYNC] ERROR login runtime build: {:?}", e);
             return LoginOutcome::Error(lang.err_runtime().to_string());
         }
@@ -190,20 +478,20 @@ fn run_login_blocking(
 
     println!(
         "[SYNC] Background login started for user: {} (endpoint={})",
-        user,
-        endpoint_clean.as_deref().unwrap_or("https://sync.ankiweb.net/")
+        user, endpoint_label
     );
     let login_res = rt.block_on(async {
-        anki::sync::login::sync_login(user, &pass, endpoint_clean, client).await
+        login_with_redirects(user, pass.as_str(), endpoint_url, client).await
     });
-    password.clear();
+    drop(pass);
 
     match login_res {
-        Ok(auth) => {
-            println!("[SYNC] Background login succeeded (hkey len={})", auth.hkey.len());
+        Ok((hkey, new_endpoint)) => {
+            println!("[SYNC] Background login succeeded (hkey len={})", hkey.len());
             LoginOutcome::Success {
-                hkey: auth.hkey,
-                sync_server: sync_server.trim().to_string(),
+                hkey,
+                sync_server: sanitize_ini_value(&sync_server),
+                new_endpoint,
             }
         }
         Err(e) => {
@@ -350,15 +638,31 @@ pub fn spawn_collection_sync(
     sync_server: String,
     mode: SyncMode,
     lang: UiLang,
-) -> Receiver<SyncOutcome> {
+) -> SyncWorkerHandle {
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let res = run_sync_blocking(col_path, media_dir, media_db, hkey, sync_server, mode, lang);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_worker = Arc::clone(&cancel);
+    let join = thread::spawn(move || {
+        let res = run_sync_blocking(
+            col_path,
+            media_dir,
+            media_db,
+            hkey,
+            sync_server,
+            mode,
+            lang,
+            cancel_worker,
+        );
         let _ = tx.send(res);
     });
-    rx
+    SyncWorkerHandle {
+        rx,
+        cancel,
+        join: Some(join),
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_sync_blocking(
     col_path: PathBuf,
     media_dir: PathBuf,
@@ -367,7 +671,11 @@ fn run_sync_blocking(
     sync_server: String,
     mode: SyncMode,
     lang: UiLang,
+    cancel: Arc<AtomicBool>,
 ) -> SyncOutcome {
+    if cancel.load(Ordering::Relaxed) {
+        return SyncOutcome::Cancelled;
+    }
     if hkey.trim().is_empty() {
         return SyncOutcome::Error(lang.msg_login_required().to_string());
     }
@@ -412,32 +720,31 @@ fn run_sync_blocking(
     };
 
     // FullDownload bypasses opening local `col_path` so even a corrupt or missing local DB
-    // can be recovered from cloud, and stale `-wal`/`-shm` sidecars are unlinked before swap.
+    // can be recovered from cloud, follows 308 redirects, and unlinks stale `-wal`/`-shm` before swap.
     if mode == SyncMode::FullDownload {
         println!(
             "[SYNC] Starting full_download (cloud -> Kindle, corrupt-DB safe, endpoint={})...",
             endpoint_label
         );
-        let req = match EmptyInput::default().try_into_sync_request() {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("[SYNC] ERROR building download request: {:?}", e);
-                return SyncOutcome::Error(format!("{}: {}", lang.action_download_failed(), e));
-            }
-        };
-        let server = HttpSyncClient::new(auth, client);
-        let download_res = rt.block_on(async { server.download(req).await });
+        let download_res = rt.block_on(run_cancellable(
+            Arc::clone(&cancel),
+            download_with_redirects(auth, client),
+        ));
         return match download_res {
-            Ok(resp) => match install_downloaded_collection(&col_path, &resp.data) {
+            Err(()) => {
+                println!("[SYNC] full_download cancelled by user/shutdown");
+                SyncOutcome::Cancelled
+            }
+            Ok(Ok((bytes, new_endpoint))) => match install_downloaded_collection(&col_path, &bytes) {
                 Ok(()) => {
                     println!(
                         "[SYNC] full_download succeeded ({} bytes, endpoint={})",
-                        resp.data.len(),
+                        bytes.len(),
                         endpoint_label
                     );
                     SyncOutcome::Success {
                         message: lang.banner_download_done().to_string(),
-                        new_endpoint: None,
+                        new_endpoint,
                     }
                 }
                 Err(e) => {
@@ -448,8 +755,7 @@ fn run_sync_blocking(
                     SyncOutcome::Error(format!("{}: {}", lang.action_download_failed(), e))
                 }
             },
-            Err(http_err) => {
-                let anki_err = AnkiError::from(http_err);
+            Ok(Err(anki_err)) => {
                 eprintln!(
                     "[SYNC] ERROR full_download failed (endpoint={}): {:?}",
                     endpoint_label, anki_err
@@ -474,7 +780,9 @@ fn run_sync_blocking(
     };
     if let Err(e) = configure_sqlite_pragmas(&col) {
         eprintln!("[SYNC] ERROR configure SQLite pragmas: {}", e);
-        let _ = col.close(None);
+        if let Err(ce) = col.close(None) {
+            eprintln!("[SYNC] ERROR closing collection after pragma failure: {:?}", ce);
+        }
         return SyncOutcome::Error(lang.err_open_db().to_string());
     }
 
@@ -484,7 +792,13 @@ fn run_sync_blocking(
                 "[SYNC] Starting DB-only normal_sync (0 media downloads, endpoint={})...",
                 endpoint_label
             );
-            let res = rt.block_on(async { col.normal_sync(auth, client).await });
+            let res = rt.block_on(run_cancellable(
+                Arc::clone(&cancel),
+                col.normal_sync(auth, client),
+            ));
+            if res.is_err() && !col.storage.db().is_autocommit() {
+                let _ = col.storage.db().execute_batch("ROLLBACK;");
+            }
             let checkpoint_res = checkpoint_collection_wal(&col);
             if let Err(ref e) = checkpoint_res {
                 eprintln!("[SYNC] ERROR WAL checkpoint after normal_sync: {}", e);
@@ -494,7 +808,11 @@ fn run_sync_blocking(
             }
 
             match res {
-                Ok(out) => {
+                Err(()) => {
+                    println!("[SYNC] normal_sync cancelled by user/shutdown");
+                    SyncOutcome::Cancelled
+                }
+                Ok(Ok(out)) => {
                     if let Err(cp_err) = checkpoint_res {
                         return SyncOutcome::Error(format!(
                             "{}: {}",
@@ -527,7 +845,7 @@ fn run_sync_blocking(
                         },
                     }
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     eprintln!(
                         "[SYNC] ERROR normal_sync failed (endpoint={}): {:?}",
                         endpoint_label, e
@@ -544,6 +862,11 @@ fn run_sync_blocking(
                 "[SYNC] Starting full_upload (Kindle -> cloud, endpoint={})...",
                 endpoint_label
             );
+            if let Err(prep_err) = prepare_collection_for_upload(&col) {
+                eprintln!("[SYNC] ERROR pre-upload prepare failed: {}", prep_err);
+                let _ = col.close(None);
+                return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), prep_err));
+            }
             if let Err(cp_err) = checkpoint_collection_wal(&col) {
                 eprintln!("[SYNC] ERROR pre-upload WAL checkpoint failed: {}", cp_err);
                 if let Err(close_err) = col.close(None) {
@@ -554,16 +877,41 @@ fn run_sync_blocking(
                 }
                 return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), cp_err));
             }
-            let res = rt.block_on(async { col.full_upload(auth, client).await });
+            if let Err(close_err) = col.close(Some(SchemaVersion::V18)) {
+                eprintln!("[SYNC] ERROR closing collection for upload: {:?}", close_err);
+                return SyncOutcome::Error(format!(
+                    "{}: {:?}",
+                    lang.action_upload_failed(),
+                    close_err
+                ));
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return SyncOutcome::Cancelled;
+            }
+            let col_data = match fs::read(&col_path) {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("[SYNC] ERROR reading collection for upload: {}", e);
+                    return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), e));
+                }
+            };
+            let res = rt.block_on(run_cancellable(
+                Arc::clone(&cancel),
+                upload_with_redirects(auth, client, col_data),
+            ));
             match res {
-                Ok(()) => {
+                Err(()) => {
+                    println!("[SYNC] full_upload cancelled by user/shutdown");
+                    SyncOutcome::Cancelled
+                }
+                Ok(Ok(new_endpoint)) => {
                     println!("[SYNC] full_upload succeeded (endpoint={})", endpoint_label);
                     SyncOutcome::Success {
                         message: lang.banner_upload_done().to_string(),
-                        new_endpoint: None,
+                        new_endpoint,
                     }
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     eprintln!(
                         "[SYNC] ERROR full_upload failed (endpoint={}): {:?}",
                         endpoint_label, e
@@ -712,5 +1060,25 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zeroize_string_overwrites_buffer_bytes_and_clears() {
+        let mut secret = String::from("kanki_super_secret_password_9876543210");
+        let orig_len = secret.len();
+        let ptr = secret.as_ptr();
+        let cap = secret.capacity();
+        assert!(cap >= orig_len);
+
+        zeroize_string(&mut secret);
+        assert!(secret.is_empty());
+        assert_eq!(secret.capacity(), cap);
+        // SAFETY: `secret` still owns its heap allocation of `cap >= orig_len` bytes,
+        // and `zeroize_string` wrote 0u8 across all `orig_len` bytes before `clear()`.
+        let wiped = unsafe { std::slice::from_raw_parts(ptr, orig_len) };
+        assert!(
+            wiped.iter().all(|&b| b == 0),
+            "every byte of the password buffer must be overwritten with 0"
+        );
     }
 }

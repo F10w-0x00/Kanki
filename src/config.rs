@@ -152,9 +152,19 @@ impl AppConfig {
 
     pub fn set_custom_sync_server(&mut self, server: &str) {
         let clean = sanitize_ini_value(server);
-        if clean != self.sync_server {
+        // Always clear any cached shard redirect on explicit Save Server (even when blank)
+        // so the user has a reliable escape hatch from a stale/unreachable shard.
+        self.sync_endpoint_cache.clear();
+        self.sync_server = clean;
+    }
+
+    /// Clear cached redirected sync shard endpoint, returning `true` if one was present.
+    pub fn clear_sync_endpoint_cache(&mut self) -> bool {
+        if self.sync_endpoint_cache.is_empty() {
+            false
+        } else {
             self.sync_endpoint_cache.clear();
-            self.sync_server = clean;
+            true
         }
     }
 
@@ -1062,5 +1072,24 @@ mod tests {
             validate_system_clock(UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap(),
             1_700_000_000
         );
+    }
+
+    #[test]
+    fn save_server_with_blank_clears_redirected_endpoint_cache() {
+        let mut cfg = AppConfig::default_at(PathBuf::from("test_fallback.ini"));
+        cfg.sync_server = String::new();
+        cfg.sync_endpoint_cache = "https://sync11.ankiweb.net/".to_string();
+        assert_eq!(cfg.effective_sync_server(), "https://sync11.ankiweb.net/");
+
+        // Explicitly tapping Save Server with blank input MUST clear the stale cached shard
+        cfg.set_custom_sync_server("   ");
+        assert!(cfg.sync_endpoint_cache.is_empty());
+        assert!(cfg.effective_sync_server().is_empty());
+
+        // Fallback helper clears non-empty cache and reports whether it changed
+        cfg.sync_endpoint_cache = "https://sync12.ankiweb.net/".to_string();
+        assert!(cfg.clear_sync_endpoint_cache());
+        assert!(!cfg.clear_sync_endpoint_cache());
+        assert!(cfg.sync_endpoint_cache.is_empty());
     }
 }
