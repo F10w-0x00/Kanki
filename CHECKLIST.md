@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 11 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 12 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **29** | **29 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **30** | **30 / 39** |
 
 ---
 
@@ -211,7 +211,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/anki/sync.rs`, `src/ui/mod.rs`, `tools/deploy_to_kindle.py`
   - **Acceptance Criteria**: `rg "g_timeout_add\(120" src/` returns 0 matches; full download/upload peaks at streaming buffer size (`<= 2 MiB`) rather than full DB size in heap tests; `FullSyncRequired` does 1 DB open after completion instead of 2.
 
-- [ ] **P1-11: Defer WebView warm-up, cache `I18n` & Pango fonts, remove duplicate card work & debounce config writes**
+- [x] **P1-11: Defer WebView warm-up, cache `I18n` & Pango fonts, remove duplicate card work & debounce config writes**
   - **Scope**: Defer `webkit_web_view_load_uri("card.html")` via `g_idle_add` until after the first Deck Browser expose so cold startup renders the Deck Browser immediately without MathJax contention. Cache a single shared `anki_i18n::I18n` instance passed into `CollectionBuilder::set_tr()` (avoiding repeated 195 KB FTL AST parses on open/sync/reopen). Cache `PangoFontDescription` handles in `src/ui/theme.rs` and cached visible deck indices in `DeckBrowserState` (`src/logic/mod.rs`). Eliminate duplicate `extract_intervals()` on `RenderImmediate` (`src/anki/mod.rs:389,415`) and redundant HTML/CSS clones. Debounce `A-`/`A+` `config.ini` writes (save after 500 ms idle or on leaving Settings) to prevent flash wear.
   - **Targets**: `src/ui/{mod,review_view,theme}.rs`, `src/anki/{mod,sync}.rs`, `src/logic/mod.rs`
   - **Acceptance Criteria**: Unit tests verify `DeckBrowserState` caches visible list cleanly across collapse/update and `extract_intervals` runs once per card; tapping `A+` 5× rapidly produces exactly 1 `config.ini` disk write.

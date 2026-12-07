@@ -87,6 +87,8 @@ pub struct ReviewView {
     pub active_card_id: Option<i64>,
     pub prefetched_card_id: Option<i64>,
     pub card_engine_ready: bool,
+    pub card_uri: String,
+    pub card_uri_loaded: bool,
     pub has_buried_in_deck: bool,
     pub notice: Option<String>,
 
@@ -198,10 +200,8 @@ impl ReviewView {
         connect_event(webview, "motion-notify-event", wv_motion as usize);
         connect_event(webview, "button-release-event", wv_release as usize);
 
-        if let Ok(c_uri) = CString::new(card_uri) {
-            println!("[REVIEW] Loading resident card canvas once: {}", card_uri);
-            webkit_web_view_load_uri(webview, c_uri.as_ptr());
-        }
+        // Defer `webkit_web_view_load_uri(card.html)` until after the first Deck Browser
+        // expose (`ensure_card_canvas_loaded`) so cold start renders Decks immediately.
 
         // 3. Bottom Action Bar (1072x128)
         let bottom_area = gtk_drawing_area_new();
@@ -236,11 +236,27 @@ impl ReviewView {
             active_card_id: None,
             prefetched_card_id: None,
             card_engine_ready: false,
+            card_uri: card_uri.to_string(),
+            card_uri_loaded: false,
             has_buried_in_deck: false,
             notice: None,
             top_pressed: TopPress::None,
             bottom_pressed: BottomPress::None,
             card_drag_start: None,
+        }
+    }
+
+    pub unsafe fn ensure_card_canvas_loaded(&mut self) {
+        if self.card_uri_loaded {
+            return;
+        }
+        self.card_uri_loaded = true;
+        if let Ok(c_uri) = CString::new(self.card_uri.as_str()) {
+            println!(
+                "[REVIEW] Loading resident card canvas (deferred warm-up): {}",
+                self.card_uri
+            );
+            webkit_web_view_load_uri(self.webview, c_uri.as_ptr());
         }
     }
 

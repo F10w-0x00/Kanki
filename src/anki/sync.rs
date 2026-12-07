@@ -1122,8 +1122,10 @@ pub(crate) fn verify_and_install_temp_collection(
     tmp_path: &Path,
 ) -> Result<(), String> {
     let verify_res = (|| -> Result<(), String> {
-        let col = CollectionBuilder::new(tmp_path)
-            .set_check_integrity(true)
+        let mut builder = CollectionBuilder::new(tmp_path);
+        builder.set_check_integrity(true);
+        builder.set_tr(crate::anki::cached_rslib_i18n(UiLang::En));
+        let col = builder
             .build()
             .map_err(|e| format!("Downloaded collection failed integrity check: {:?}", e))?;
         configure_sqlite_pragmas(&col)?;
@@ -1407,6 +1409,7 @@ fn run_sync_blocking(
 
     let mut builder = CollectionBuilder::new(&col_path);
     builder.set_media_paths(&media_dir, &media_db);
+    builder.set_tr(crate::anki::cached_rslib_i18n(lang));
     let mut col = match builder.build() {
         Ok(c) => c,
         Err(e) => {

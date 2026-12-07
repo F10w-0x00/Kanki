@@ -18,12 +18,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use anki::scheduler::answering::Rating;
+use serde::Serialize;
 
 use crate::anki::sync::{
     spawn_collection_sync_with_notify, spawn_login_with_notify, LoginOutcome, SyncMode,
     SyncOutcome,
 };
-use crate::anki::{AdvanceResult, AnkiService, LeechNotice};
+use crate::anki::{AdvanceResult, AnkiService, CardContent, LeechNotice};
 use crate::config::{
     path_to_file_uri, resolve_views_dir, validate_system_clock, AppConfig, MAX_FOCUS_TIMER_SECS,
     MAX_FONT_SIZE_PX, MIN_FONT_SIZE_PX,
@@ -35,8 +36,9 @@ use crate::i18n::UiLang;
 use crate::logic::{
     is_primary_button_press, is_primary_button_release, js_safe_json, plan_choice_dialog_layout,
     should_intercept_webview_paging, AutoRefreshCounter, CardGesture, CardScriptQueue,
-    DeviceLifecycleEvent, EndpointFallbackTracker, FocusTimerState, ModalGuard, TapDebouncer,
-    CHOICE_DIALOG_PAD_X, CHOICE_DIALOG_PAD_Y, CHOICE_DIALOG_W, OSK_FOCUS_OUT_DEBOUNCE_MS,
+    DebouncedConfigSaver, DeviceLifecycleEvent, EndpointFallbackTracker, FocusTimerState,
+    ModalGuard, TapDebouncer, CHOICE_DIALOG_PAD_X, CHOICE_DIALOG_PAD_Y, CHOICE_DIALOG_W,
+    CONFIG_SAVE_DEBOUNCE_MS, OSK_FOCUS_OUT_DEBOUNCE_MS,
 };
 use crate::ui::deck_view::{DeckAction, DeckView, DECK_BANNER_RECT};
 use crate::ui::review_view::{
@@ -107,6 +109,9 @@ struct AppController {
     settings_return_page: i32,
     pending_card_scripts: CardScriptQueue,
     card_script_flush_pending: bool,
+    webview_warmup_scheduled: bool,
+    config_saver: DebouncedConfigSaver,
+    pending_config_save_timer: Option<guint>,
 
     sync_rx: Option<Receiver<SyncOutcome>>,
     sync_cancel: Option<Arc<AtomicBool>>,
@@ -291,6 +296,9 @@ pub fn run_application() {
                 settings_return_page: PAGE_DECKS,
                 pending_card_scripts: CardScriptQueue::default(),
                 card_script_flush_pending: false,
+                webview_warmup_scheduled: false,
+                config_saver: DebouncedConfigSaver::default(),
+                pending_config_save_timer: None,
                 sync_rx: None,
                 sync_cancel: None,
                 sync_join: None,
@@ -367,6 +375,7 @@ pub fn run_application() {
 
 fn run_card_js(script: &str) {
     let action = with_app(|app| {
+        unsafe { app.review_view.ensure_card_canvas_loaded() };
         if app.review_view.card_engine_ready && app.pending_card_scripts.is_empty() {
             (Some(app.review_view.webview), false)
         } else {
@@ -387,6 +396,60 @@ fn run_card_js(script: &str) {
             unsafe { g_idle_add(on_flush_card_scripts_idle, ptr::null_mut()) };
         }
     }
+}
+
+unsafe extern "C" fn on_webview_warmup_idle(_data: gpointer) -> gboolean {
+    with_app(|app| {
+        app.review_view.ensure_card_canvas_loaded();
+    });
+    FALSE
+}
+
+fn schedule_debounced_config_save() {
+    with_app(|app| unsafe {
+        app.config_saver.mark_dirty();
+        if let Some(id) = app.pending_config_save_timer.take() {
+            g_source_remove(id);
+        }
+        app.pending_config_save_timer = Some(g_timeout_add(
+            CONFIG_SAVE_DEBOUNCE_MS,
+            on_debounced_config_save,
+            ptr::null_mut(),
+        ));
+    });
+}
+
+fn flush_pending_config_save_in(app: &mut AppController) {
+    unsafe {
+        if let Some(id) = app.pending_config_save_timer.take() {
+            g_source_remove(id);
+        }
+    }
+    if let Some(Err(e)) = app.config_saver.flush_with(|| app.config.save()) {
+        eprintln!("[CONFIG] ERROR debounced config save failed: {}", e);
+        let err_msg = app.config.language.err_config_save();
+        unsafe {
+            app.settings_view
+                .set_status_for_config(&app.config, Some(err_msg));
+        }
+    }
+}
+
+fn cancel_debounced_config_save_in(app: &mut AppController) {
+    unsafe {
+        if let Some(id) = app.pending_config_save_timer.take() {
+            g_source_remove(id);
+        }
+    }
+    app.config_saver.clear_dirty();
+}
+
+unsafe extern "C" fn on_debounced_config_save(_data: gpointer) -> gboolean {
+    with_app(|app| {
+        app.pending_config_save_timer = None;
+        flush_pending_config_save_in(app);
+    });
+    FALSE
 }
 
 unsafe extern "C" fn on_flush_card_scripts_idle(_data: gpointer) -> gboolean {
@@ -485,6 +548,18 @@ fn show_review_notice(msg: &str, auto_clear_ms: u32) {
     });
 }
 
+#[derive(Serialize)]
+struct SwapPrefetchPayload<'a> {
+    expected_card_id: i64,
+    prefetch_next: Option<&'a CardContent>,
+}
+
+#[derive(Serialize)]
+struct RenderImmediatePayload<'a> {
+    current: &'a CardContent,
+    next: Option<&'a CardContent>,
+}
+
 fn apply_advance_result(res: AdvanceResult) {
     let post = with_app(|app| {
         clear_review_notice_in(app);
@@ -516,11 +591,11 @@ fn apply_advance_result(res: AdvanceResult) {
                     app.review_view.queue_redraw_bars();
                 }
 
-                let raw_payload = serde_json::json!({
-                    "expected_card_id": shown_card_id,
-                    "prefetch_next": prefetch_next
+                let raw_payload = serde_json::to_string(&SwapPrefetchPayload {
+                    expected_card_id: shown_card_id,
+                    prefetch_next: prefetch_next.as_ref(),
                 })
-                .to_string();
+                .unwrap_or_else(|_| "{}".to_string());
                 let payload = js_safe_json(&raw_payload);
                 let defer_switch = !already_in_review;
                 app.pending_review_page_switch = defer_switch;
@@ -557,11 +632,11 @@ fn apply_advance_result(res: AdvanceResult) {
                     app.review_view.queue_redraw_bars();
                 }
 
-                let raw_payload = serde_json::json!({
-                    "current": current,
-                    "next": next
+                let raw_payload = serde_json::to_string(&RenderImmediatePayload {
+                    current: &current,
+                    next: next.as_ref(),
                 })
-                .to_string();
+                .unwrap_or_else(|_| "{}".to_string());
                 let payload = js_safe_json(&raw_payload);
                 let defer_switch = !already_in_review;
                 app.pending_review_page_switch = defer_switch;
@@ -819,6 +894,7 @@ fn handle_review_action(action: ReviewAction) {
         ReviewAction::None => {}
         ReviewAction::BackToDecks => {
             let back_info = with_app(|app| {
+                flush_pending_config_save_in(app);
                 app.debouncer.record_transition();
                 app.needs_clean_refresh = false;
                 app.pending_review_page_switch = false;
@@ -1059,6 +1135,7 @@ fn handle_review_action(action: ReviewAction) {
 
 fn open_settings_page(return_page: i32, custom_status: Option<&str>) {
     let widgets = with_app(|app| {
+        flush_pending_config_save_in(app);
         app.pending_review_page_switch = false;
         app.settings_return_page = return_page;
         unsafe {
@@ -1471,6 +1548,7 @@ fn shutdown_cleanly() {
                 g_source_remove(id);
             }
         }
+        flush_pending_config_save_in(app);
         if let Some(cancel) = app.sync_cancel.take() {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -1530,6 +1608,7 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
         match ev {
             DeviceLifecycleEvent::SuspendStorage => {
                 with_app(|app| {
+                    flush_pending_config_save_in(app);
                     app.review_view.timer.hide();
                     app.anki.pause_card_timer();
                     if app.anki.is_open() {
@@ -1708,6 +1787,20 @@ unsafe extern "C" fn on_deck_list_expose(
     clip_expose_area(cr, (*event).area);
     with_app_ref(|app| app.deck_view.draw_list(cr, app.config.language));
     cairo_destroy(cr);
+
+    // Defer card.html / MathJax WebView warm-up until after the first Deck Browser paint
+    let need_warmup = with_app(|app| {
+        if !app.webview_warmup_scheduled {
+            app.webview_warmup_scheduled = true;
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false);
+    if need_warmup {
+        g_idle_add(on_webview_warmup_idle, ptr::null_mut());
+    }
     TRUE
 }
 
@@ -2120,6 +2213,7 @@ unsafe extern "C" fn on_settings_top_release(
     if back {
         dismiss_osk_immediately();
         let nav = with_app(|app| {
+            flush_pending_config_save_in(app);
             let ret = app.settings_return_page;
             let mut refresh_adv = None;
             if ret == PAGE_DECKS {
@@ -2368,6 +2462,7 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 let (_, _, srv) = app.settings_view.read_credentials();
                 app.config.set_custom_sync_server(&srv);
                 app.endpoint_fallback.record_success();
+                cancel_debounced_config_save_in(app);
                 let msg = match app.config.save() {
                     Ok(()) => app.config.language.msg_server_saved(),
                     Err(e) => {
@@ -2387,6 +2482,7 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             let win = with_app(|app| {
                 app.config.clear_sync_auth();
                 app.endpoint_fallback.record_success();
+                cancel_debounced_config_save_in(app);
                 let msg = match app.config.save() {
                     Ok(()) => app.config.language.msg_signed_out(),
                     Err(e) => {
@@ -2406,28 +2502,18 @@ unsafe fn handle_settings_action(action: SettingsAction) {
             with_app(|app| {
                 let next = app.config.font_size_px.saturating_sub(2).max(MIN_FONT_SIZE_PX);
                 app.config.set_font_size_px(next);
-                if let Err(e) = app.config.save() {
-                    eprintln!("[CONFIG] ERROR save font_size_px failed: {}", e);
-                    let err_msg = app.config.language.err_config_save();
-                    app.settings_view
-                        .set_status_for_config(&app.config, Some(err_msg));
-                }
                 app.settings_view.sync_reading_controls(&app.config);
             });
+            schedule_debounced_config_save();
             push_card_config_to_webview();
         }
         SettingsAction::FontUp => {
             with_app(|app| {
                 let next = (app.config.font_size_px + 2).min(MAX_FONT_SIZE_PX);
                 app.config.set_font_size_px(next);
-                if let Err(e) = app.config.save() {
-                    eprintln!("[CONFIG] ERROR save font_size_px failed: {}", e);
-                    let err_msg = app.config.language.err_config_save();
-                    app.settings_view
-                        .set_status_for_config(&app.config, Some(err_msg));
-                }
                 app.settings_view.sync_reading_controls(&app.config);
             });
+            schedule_debounced_config_save();
             push_card_config_to_webview();
         }
         SettingsAction::SetLang(new_lang) => {
@@ -2451,6 +2537,7 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                         );
                     }
                 }
+                cancel_debounced_config_save_in(app);
                 let save_status = match app.config.save() {
                     Ok(()) => None,
                     Err(e) => {
@@ -2480,27 +2567,17 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 if next == 0 {
                     app.review_view.timer.hide();
                 }
-                if let Err(e) = app.config.save() {
-                    eprintln!("[CONFIG] ERROR save focus_timer_secs failed: {}", e);
-                    let err_msg = app.config.language.err_config_save();
-                    app.settings_view
-                        .set_status_for_config(&app.config, Some(err_msg));
-                }
                 app.settings_view.sync_reading_controls(&app.config);
             });
+            schedule_debounced_config_save();
         }
         SettingsAction::TimerUp => {
             with_app(|app| {
                 let next = (app.config.focus_timer_secs + 5).min(MAX_FOCUS_TIMER_SECS);
                 app.config.set_focus_timer_secs(next);
-                if let Err(e) = app.config.save() {
-                    eprintln!("[CONFIG] ERROR save focus_timer_secs failed: {}", e);
-                    let err_msg = app.config.language.err_config_save();
-                    app.settings_view
-                        .set_status_for_config(&app.config, Some(err_msg));
-                }
                 app.settings_view.sync_reading_controls(&app.config);
             });
+            schedule_debounced_config_save();
         }
     }
 }
@@ -2563,6 +2640,7 @@ unsafe extern "C" fn on_login_done_idle(_data: gpointer) -> gboolean {
                 app.endpoint_fallback.record_success();
                 app.settings_view.clear_password_entry();
                 let cur_page = gtk_notebook_get_current_page(app.notebook);
+                cancel_debounced_config_save_in(app);
                 match app.config.save() {
                     Ok(()) => {
                         if cur_page == PAGE_REVIEW {

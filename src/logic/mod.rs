@@ -127,6 +127,11 @@ pub struct DeckBrowserState {
     pub studied_today: String,
     /// Empty by default -> ALL subdecks are auto-expanded out-of-the-box!
     pub collapsed: HashSet<String>,
+    /// Cached indices into `self.decks` matching non-collapsed rows (rebuilt only on
+    /// `set_data` / `toggle_collapse` to avoid O(N*C) scans on every draw/press/release).
+    visible_indices: Vec<usize>,
+    #[cfg(test)]
+    visible_rebuilds: usize,
     pub page: usize, // 0-based page index
 }
 
@@ -143,7 +148,28 @@ impl DeckBrowserState {
             total_due: 0,
             studied_today: String::new(),
             collapsed: HashSet::new(),
+            visible_indices: Vec::new(),
+            #[cfg(test)]
+            visible_rebuilds: 0,
             page: 0,
+        }
+    }
+
+    fn rebuild_visible_cache(&mut self) {
+        self.visible_indices.clear();
+        for (idx, d) in self.decks.iter().enumerate() {
+            let hidden = self.collapsed.iter().any(|parent| {
+                d.full_name.len() > parent.len() + 2
+                    && d.full_name.starts_with(parent)
+                    && d.full_name[parent.len()..].starts_with("::")
+            });
+            if !hidden {
+                self.visible_indices.push(idx);
+            }
+        }
+        #[cfg(test)]
+        {
+            self.visible_rebuilds += 1;
         }
     }
 
@@ -151,28 +177,27 @@ impl DeckBrowserState {
         self.decks = decks;
         self.total_due = total_due;
         self.studied_today = studied_today;
+        self.rebuild_visible_cache();
         self.clamp_page();
     }
 
+    pub fn visible_count(&self) -> usize {
+        self.visible_indices.len()
+    }
+
     pub fn visible_decks(&self) -> Vec<&DeckItem> {
-        self.decks
+        self.visible_indices
             .iter()
-            .filter(|d| {
-                !self.collapsed.iter().any(|parent| {
-                    d.full_name.len() > parent.len() + 2
-                        && d.full_name.starts_with(parent)
-                        && d.full_name[parent.len()..].starts_with("::")
-                })
-            })
+            .filter_map(|&i| self.decks.get(i))
             .collect()
     }
 
     pub fn total_pages(&self) -> usize {
-        let count = self.visible_decks().len();
+        let count = self.visible_indices.len();
         if count == 0 {
             1
         } else {
-            (count + DECK_PAGE_SIZE - 1) / DECK_PAGE_SIZE
+            count.div_ceil(DECK_PAGE_SIZE)
         }
     }
 
@@ -184,19 +209,22 @@ impl DeckBrowserState {
     }
 
     pub fn current_page_slice(&self) -> Vec<&DeckItem> {
-        let vis = self.visible_decks();
         let start = self.page * DECK_PAGE_SIZE;
-        if start >= vis.len() {
+        if start >= self.visible_indices.len() {
             return Vec::new();
         }
-        let end = (start + DECK_PAGE_SIZE).min(vis.len());
-        vis[start..end].to_vec()
+        let end = (start + DECK_PAGE_SIZE).min(self.visible_indices.len());
+        self.visible_indices[start..end]
+            .iter()
+            .filter_map(|&i| self.decks.get(i))
+            .collect()
     }
 
     pub fn toggle_collapse(&mut self, full_name: &str) {
         if !self.collapsed.remove(full_name) {
             self.collapsed.insert(full_name.to_string());
         }
+        self.rebuild_visible_cache();
         self.clamp_page();
     }
 
@@ -779,6 +807,43 @@ pub fn should_intercept_webview_paging(page_total: u32) -> bool {
     page_total > 1
 }
 
+/// ============================================================================
+/// 12. Debounced Config Persistence (500ms Flash-Wear Reduction)
+/// ============================================================================
+pub const CONFIG_SAVE_DEBOUNCE_MS: u32 = 500;
+
+/// Coalesces rapid `A+`/`A-` (or timer stepper) config changes into a single
+/// `config.ini` write after 500ms idle or on explicit flush (Settings exit / sleep / shutdown).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DebouncedConfigSaver {
+    dirty: bool,
+}
+
+impl DebouncedConfigSaver {
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn clear_dirty(&mut self) {
+        self.dirty = false;
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn flush_with<E, F: FnOnce() -> Result<(), E>>(
+        &mut self,
+        save_fn: F,
+    ) -> Option<Result<(), E>> {
+        if !self.dirty {
+            return None;
+        }
+        self.dirty = false;
+        Some(save_fn())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1146,5 +1211,64 @@ mod tests {
         assert!(!should_intercept_webview_paging(1));
         assert!(should_intercept_webview_paging(2));
         assert!(should_intercept_webview_paging(5));
+    }
+
+    #[test]
+    fn deck_browser_caches_visible_indices_across_reads_and_invalidates_on_collapse_or_reload() {
+        let mut st = DeckBrowserState::new();
+        let items = vec![
+            mk_deck(1, "STEM", 0, true),
+            mk_deck(2, "STEM::Math", 1, false),
+            mk_deck(3, "STEM::Physics", 1, false),
+            mk_deck(4, "Lang", 0, false),
+        ];
+        st.set_data(items.clone(), 12, "today".into());
+        assert_eq!(st.visible_rebuilds, 1);
+        assert_eq!(st.visible_count(), 4);
+
+        // Repeated reads (draw/press/footer) must use cached indices without rebuilding
+        for _ in 0..10 {
+            assert_eq!(st.total_pages(), 1);
+            assert_eq!(st.current_page_slice().len(), 4);
+            assert_eq!(st.visible_decks().len(), 4);
+        }
+        assert_eq!(st.visible_rebuilds, 1);
+
+        // Collapse invalidates and rebuilds cache cleanly
+        st.toggle_collapse("STEM");
+        assert_eq!(st.visible_rebuilds, 2);
+        assert_eq!(st.visible_count(), 2);
+        assert_eq!(st.current_page_slice().len(), 2);
+
+        // Reload via set_data rebuilds cache preserving collapsed state
+        st.set_data(items, 12, "today".into());
+        assert_eq!(st.visible_rebuilds, 3);
+        assert_eq!(st.visible_count(), 2);
+    }
+
+    #[test]
+    fn debounced_config_saver_coalesces_five_rapid_font_taps_into_one_write() {
+        let mut saver = DebouncedConfigSaver::default();
+        let mut writes = 0usize;
+
+        for _ in 0..5 {
+            saver.mark_dirty();
+        }
+        assert!(saver.is_dirty());
+
+        let first = saver.flush_with(|| -> Result<(), String> {
+            writes += 1;
+            Ok(())
+        });
+        assert!(matches!(first, Some(Ok(()))));
+        assert_eq!(writes, 1, "5 rapid A+ taps must produce exactly 1 config.ini write");
+        assert!(!saver.is_dirty());
+
+        let second = saver.flush_with(|| -> Result<(), String> {
+            writes += 1;
+            Ok(())
+        });
+        assert!(second.is_none(), "clean saver must not write again");
+        assert_eq!(writes, 1);
     }
 }

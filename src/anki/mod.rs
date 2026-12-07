@@ -730,7 +730,8 @@ impl AnkiService {
             });
         }
 
-        let current_payload = render_card_content(col, cur_cid, &current_queued.states)?;
+        // Reuse already-computed `cur_intervals` instead of calling `extract_intervals` twice.
+        let current_payload = render_card_content_with_intervals(col, cur_cid, cur_intervals)?;
         Ok(AdvanceResult::RenderImmediate {
             current: current_payload,
             next: next_payload,
@@ -754,6 +755,14 @@ fn render_card_content(
     states: &SchedulingStates,
 ) -> Result<CardContent, String> {
     let intervals = extract_intervals(col, states);
+    render_card_content_with_intervals(col, cid, intervals)
+}
+
+fn render_card_content_with_intervals(
+    col: &mut Collection,
+    cid: CardId,
+    intervals: [String; 4],
+) -> Result<CardContent, String> {
     let rendered = col
         .render_existing_card(cid, false, false)
         .map_err(|e| format!("Failed to render card {}: {:?}", cid.0, e))?;
@@ -776,7 +785,15 @@ fn rating_label(rating: Rating) -> &'static str {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_EXTRACT_INTERVALS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn extract_intervals(col: &mut Collection, states: &SchedulingStates) -> [String; 4] {
+    #[cfg(test)]
+    TEST_EXTRACT_INTERVALS_CALLS.with(|c| c.set(c.get() + 1));
+
     let raw = col
         .describe_next_states(states)
         .unwrap_or_else(|_| vec!["<10m".into(), "1d".into(), "3d".into(), "5d".into()]);
@@ -1609,6 +1626,67 @@ mod tests {
             zh_intervals.iter().any(|s| has_cjk(s)),
             "zh-CN interval labels must contain Chinese units, got {:?}",
             zh_intervals
+        );
+    }
+
+    #[test]
+    fn render_immediate_calls_extract_intervals_once_per_card() {
+        let mut svc = AnkiService::new();
+        svc.open_in_memory().unwrap();
+        let (deck_one, deck_two) = {
+            let col = svc.collection_mut().unwrap();
+            let d1 = col.get_or_create_normal_deck("SingleCardDeck").unwrap();
+            let d2 = col.get_or_create_normal_deck("TwoCardDeck").unwrap();
+            let basic = col
+                .get_all_notetypes()
+                .unwrap()
+                .into_iter()
+                .find(|nt| {
+                    matches!(nt.config.kind(), anki::notetype::NotetypeKind::Normal)
+                        && nt.fields.len() >= 2
+                })
+                .unwrap();
+
+            let mut n1 = basic.new_note();
+            n1.set_field(0, "Q1").unwrap();
+            n1.set_field(1, "A1").unwrap();
+            col.add_note(&mut n1, d1.id).unwrap();
+
+            for idx in 1..=2 {
+                let mut n = basic.new_note();
+                n.set_field(0, format!("Q2_{}", idx)).unwrap();
+                n.set_field(1, format!("A2_{}", idx)).unwrap();
+                col.add_note(&mut n, d2.id).unwrap();
+            }
+            (d1.id.0, d2.id.0)
+        };
+
+        TEST_EXTRACT_INTERVALS_CALLS.with(|c| c.set(0));
+        match svc.enter_deck(deck_one).unwrap() {
+            AdvanceResult::RenderImmediate { current, next, .. } => {
+                assert!(next.is_none());
+                assert!(!current.intervals[2].is_empty());
+            }
+            other => panic!("Expected RenderImmediate, got {:?}", other),
+        }
+        assert_eq!(
+            TEST_EXTRACT_INTERVALS_CALLS.with(|c| c.get()),
+            1,
+            "1-card RenderImmediate must call extract_intervals exactly once (never duplicate)"
+        );
+
+        TEST_EXTRACT_INTERVALS_CALLS.with(|c| c.set(0));
+        match svc.enter_deck(deck_two).unwrap() {
+            AdvanceResult::RenderImmediate { current, next, .. } => {
+                assert!(next.is_some());
+                assert!(!current.intervals[2].is_empty());
+            }
+            other => panic!("Expected RenderImmediate, got {:?}", other),
+        }
+        assert_eq!(
+            TEST_EXTRACT_INTERVALS_CALLS.with(|c| c.get()),
+            2,
+            "2-card RenderImmediate (current + prefetch next) must call extract_intervals once per card"
         );
     }
 }

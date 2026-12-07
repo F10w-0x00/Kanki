@@ -1,4 +1,6 @@
 //! 300 PPI Monochrome Paper-Book Typography & Cairo Drawing Primitives for KPW3 (1072x1448)
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::ffi::{c_void, CString};
 use std::path::Path;
@@ -23,6 +25,13 @@ pub const FONT_FAMILY_MONO: &str =
 
 static UI_FONT_SANS: OnceLock<String> = OnceLock::new();
 static UI_FONT_MONO: OnceLock<String> = OnceLock::new();
+
+thread_local! {
+    /// Cached `PangoFontDescription` handles keyed by `(family, round(px * 10), bold)`
+    /// to eliminate per-draw Pango allocation/parsing/free churn on KPW3's Cortex-A9.
+    static FONT_DESC_CACHE: RefCell<HashMap<(String, u32, bool), *mut PangoFontDescription>> =
+        RefCell::new(HashMap::new());
+}
 
 pub fn ui_font_family() -> &'static str {
     UI_FONT_SANS
@@ -161,9 +170,25 @@ pub unsafe fn make_font_desc_for(family: &str, px: f64, bold: bool) -> *mut Pang
     desc
 }
 
-/// Create an absolute-pixel-sized PangoFontDescription (DPI-independent on KPW3 X11!)
+/// Create an owned absolute-pixel-sized PangoFontDescription (DPI-independent on KPW3 X11!).
+/// Callers own and must free the returned handle with `pango_font_description_free`.
 pub unsafe fn make_font_desc(px: f64, bold: bool) -> *mut PangoFontDescription {
     make_font_desc_for(ui_font_family(), px, bold)
+}
+
+/// Return a cached borrowed `PangoFontDescription` handle for draw/measure hot paths.
+/// Callers must NOT free the returned handle.
+unsafe fn cached_font_desc_for(family: &str, px: f64, bold: bool) -> *mut PangoFontDescription {
+    let key = (family.to_string(), (px * 10.0).round().max(1.0) as u32, bold);
+    FONT_DESC_CACHE.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if let Some(&desc) = map.get(&key) {
+            return desc;
+        }
+        let desc = make_font_desc_for(family, px, bold);
+        map.insert(key, desc);
+        desc
+    })
 }
 
 pub unsafe fn fill_white(cr: *mut cairo_t) {
@@ -284,7 +309,7 @@ pub unsafe fn draw_text_centered_for(
         Err(_) => return,
     };
     let layout = pango_cairo_create_layout(cr);
-    let desc = make_font_desc_for(family, px, bold);
+    let desc = cached_font_desc_for(family, px, bold);
     pango_layout_set_font_description(layout, desc);
     pango_layout_set_text(layout, c_text.as_ptr(), -1);
     pango_layout_set_width(layout, ((r.w - 8.0).max(16.0) as i32) * PANGO_SCALE);
@@ -302,7 +327,6 @@ pub unsafe fn draw_text_centered_for(
     cairo_move_to(cr, draw_x, draw_y);
     pango_cairo_show_layout(cr, layout);
 
-    pango_font_description_free(desc);
     g_object_unref(layout as *mut c_void);
 }
 
@@ -334,7 +358,7 @@ pub unsafe fn draw_text_wrapped(
         Err(_) => return 0,
     };
     let layout = pango_cairo_create_layout(cr);
-    let desc = make_font_desc(px, bold);
+    let desc = cached_font_desc_for(ui_font_family(), px, bold);
     pango_layout_set_font_description(layout, desc);
     pango_layout_set_text(layout, c_text.as_ptr(), -1);
     pango_layout_set_width(layout, (max_w.max(32.0) as i32) * PANGO_SCALE);
@@ -349,7 +373,6 @@ pub unsafe fn draw_text_wrapped(
     cairo_move_to(cr, x, y);
     pango_cairo_show_layout(cr, layout);
 
-    pango_font_description_free(desc);
     g_object_unref(layout as *mut c_void);
     th
 }
@@ -361,13 +384,12 @@ pub unsafe fn measure_text_px(cr: *mut cairo_t, text: &str, px: f64, bold: bool)
         Err(_) => return (0, 0),
     };
     let layout = pango_cairo_create_layout(cr);
-    let desc = make_font_desc(px, bold);
+    let desc = cached_font_desc_for(ui_font_family(), px, bold);
     pango_layout_set_font_description(layout, desc);
     pango_layout_set_text(layout, c_text.as_ptr(), -1);
     let mut tw: i32 = 0;
     let mut th: i32 = 0;
     pango_layout_get_pixel_size(layout, &mut tw, &mut th);
-    pango_font_description_free(desc);
     g_object_unref(layout as *mut c_void);
     (tw, th)
 }
@@ -388,7 +410,7 @@ pub unsafe fn draw_text_left_for(
         Err(_) => return (0, 0),
     };
     let layout = pango_cairo_create_layout(cr);
-    let desc = make_font_desc_for(family, px, bold);
+    let desc = cached_font_desc_for(family, px, bold);
     pango_layout_set_font_description(layout, desc);
     pango_layout_set_text(layout, c_text.as_ptr(), -1);
     if ellipsize {
@@ -406,7 +428,6 @@ pub unsafe fn draw_text_left_for(
     cairo_move_to(cr, r.x, draw_y);
     pango_cairo_show_layout(cr, layout);
 
-    pango_font_description_free(desc);
     g_object_unref(layout as *mut c_void);
     (tw, th)
 }
@@ -439,7 +460,7 @@ pub unsafe fn draw_text_right_for(
         Err(_) => return,
     };
     let layout = pango_cairo_create_layout(cr);
-    let desc = make_font_desc_for(family, px, bold);
+    let desc = cached_font_desc_for(family, px, bold);
     pango_layout_set_font_description(layout, desc);
     pango_layout_set_text(layout, c_text.as_ptr(), -1);
     pango_layout_set_width(layout, (r.w.max(16.0) as i32) * PANGO_SCALE);
@@ -454,7 +475,6 @@ pub unsafe fn draw_text_right_for(
     cairo_move_to(cr, r.x, draw_y);
     pango_cairo_show_layout(cr, layout);
 
-    pango_font_description_free(desc);
     g_object_unref(layout as *mut c_void);
 }
 
