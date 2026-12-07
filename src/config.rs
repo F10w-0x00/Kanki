@@ -784,11 +784,13 @@ mod tests {
         cfg.sync_endpoint_cache = "https://sync11.ankiweb.net/".to_string();
         assert_eq!(cfg.effective_sync_server(), "https://sync11.ankiweb.net/");
 
-        // Re-saving identical custom server preserves cache
+        // Explicit Save Server always clears stale shard cache (even when re-saving the same server)
         cfg.set_custom_sync_server("https://custom.local/");
-        assert_eq!(cfg.sync_endpoint_cache, "https://sync11.ankiweb.net/");
+        assert!(cfg.sync_endpoint_cache.is_empty());
+        assert_eq!(cfg.effective_sync_server(), "https://custom.local/");
 
-        // Changing custom server invalidates stale shard cache
+        // Changing custom server also invalidates cached shard
+        cfg.sync_endpoint_cache = "https://sync11.ankiweb.net/".to_string();
         cfg.set_custom_sync_server("https://other.local/");
         assert!(cfg.sync_endpoint_cache.is_empty());
         assert_eq!(cfg.effective_sync_server(), "https://other.local/");

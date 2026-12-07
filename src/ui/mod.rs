@@ -2116,6 +2116,12 @@ unsafe extern "C" fn on_settings_ctrl_release(
     TRUE
 }
 
+fn schedule_login_done_idle() {
+    unsafe {
+        g_idle_add(on_login_done_idle, ptr::null_mut());
+    }
+}
+
 unsafe fn handle_settings_action(action: SettingsAction) {
     match action {
         SettingsAction::None => {}
@@ -2129,9 +2135,13 @@ unsafe fn handle_settings_action(action: SettingsAction) {
                 let (user, pass, srv) = app.settings_view.read_credentials();
                 app.settings_view
                     .set_status_for_config(&app.config, Some(lang.msg_signing_in()));
-                app.login_rx = Some(spawn_login_with_notify(user, pass, srv, lang, || unsafe {
-                    g_idle_add(on_login_done_idle, ptr::null_mut());
-                }));
+                app.login_rx = Some(spawn_login_with_notify(
+                    user,
+                    pass,
+                    srv,
+                    lang,
+                    schedule_login_done_idle,
+                ));
                 app.window
             });
             if let Some(window) = win {
