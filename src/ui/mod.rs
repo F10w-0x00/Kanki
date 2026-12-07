@@ -33,8 +33,8 @@ use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
 use crate::logic::{
-    is_primary_button_press, is_primary_button_release, js_safe_json, CardGesture,
-    DeviceLifecycleEvent, EndpointFallbackTracker, ModalGuard, TapDebouncer,
+    is_primary_button_press, is_primary_button_release, js_safe_json, AutoRefreshCounter,
+    CardGesture, DeviceLifecycleEvent, EndpointFallbackTracker, ModalGuard, TapDebouncer,
 };
 use crate::ui::deck_view::{DeckAction, DeckView};
 use crate::ui::review_view::{exec_card_script, ReviewAction, ReviewStage, ReviewView};
@@ -92,6 +92,7 @@ struct AppController {
     anki: AnkiService,
     user_font_css: String,
     needs_clean_refresh: bool,
+    auto_refresh: AutoRefreshCounter,
     pending_refresh_timer: Option<guint>,
     settings_return_page: i32,
     pending_card_script: Option<String>,
@@ -269,6 +270,7 @@ pub fn run_application() {
                 anki,
                 user_font_css,
                 needs_clean_refresh: false,
+                auto_refresh: AutoRefreshCounter::default(),
                 pending_refresh_timer: None,
                 settings_return_page: PAGE_DECKS,
                 pending_card_script: None,
@@ -392,6 +394,7 @@ fn schedule_clean_refresh(delay_ms: u32) {
 unsafe extern "C" fn on_scheduled_clean_refresh(_data: gpointer) -> gboolean {
     with_app(|app| {
         app.pending_refresh_timer = None;
+        app.auto_refresh.reset();
     });
     eink::trigger_full_refresh();
     FALSE
@@ -576,7 +579,10 @@ fn apply_advance_result(res: AdvanceResult) {
 fn handle_deck_action(action: DeckAction) {
     match action {
         DeckAction::None => {}
-        DeckAction::RefreshScreen => eink::trigger_full_refresh(),
+        DeckAction::RefreshScreen => {
+            with_app(|app| app.auto_refresh.reset());
+            eink::trigger_full_refresh();
+        }
         DeckAction::ExitApp => shutdown_cleanly(),
         DeckAction::OpenSettings => open_settings_page(PAGE_DECKS, None),
         DeckAction::Sync => {
@@ -764,18 +770,30 @@ fn handle_review_action(action: ReviewAction) {
                 let cid = app.review_view.active_card_id?;
                 let prefetched = app.review_view.prefetched_card_id;
                 let lang = app.config.language;
+                let refresh_interval = app.config.refresh_interval_cards;
                 app.debouncer.record_transition();
                 let res = app.anki.rate_card(cid, rating, prefetched);
                 let recovered = app.anki.take_rate_recovered();
                 let leech = app.anki.take_leech_notice();
-                Some((res, recovered, leech, lang))
+                let mut auto_gc16 = false;
+                if res.is_ok() && app.auto_refresh.record_card_reviewed(refresh_interval) {
+                    auto_gc16 = true;
+                    if !matches!(res, Ok(AdvanceResult::DeckFinished { .. })) {
+                        app.needs_clean_refresh = true;
+                    }
+                }
+                Some((res, recovered, leech, lang, auto_gc16))
             })
             .flatten();
 
-            if let Some((res, recovered, leech, lang)) = outcome {
+            if let Some((res, recovered, leech, lang, auto_gc16)) = outcome {
                 match res {
                     Ok(adv) => {
+                        let is_finished = matches!(adv, AdvanceResult::DeckFinished { .. });
                         apply_advance_result(adv);
+                        if auto_gc16 && is_finished {
+                            schedule_clean_refresh(450);
+                        }
                         if recovered {
                             show_review_notice(lang.notice_card_refreshed(), 4000);
                         } else if let Some(notice) = leech {
@@ -892,6 +910,7 @@ fn open_settings_page(return_page: i32, custom_status: Option<&str>) {
             // Clear initial entry focus so Kindle virtual keyboard only opens when tapping an input box
             gtk_window_set_focus(window, ptr::null_mut());
         }
+        schedule_clean_refresh(450);
     }
 }
 
@@ -2171,6 +2190,7 @@ unsafe extern "C" fn on_login_done_idle(_data: gpointer) -> gboolean {
             if let Some((notebook, start_sync_now, review_notice)) = post {
                 if start_sync_now {
                     gtk_notebook_set_current_page(notebook, PAGE_DECKS);
+                    schedule_clean_refresh(450);
                     start_collection_sync(SyncMode::Normal);
                 } else if let Some(msg) = review_notice {
                     show_review_notice(msg, 4500);

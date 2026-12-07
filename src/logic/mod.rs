@@ -427,6 +427,41 @@ impl Drop for ModalGuard {
     }
 }
 
+/// ============================================================================
+/// 8. Configurable N-Card Auto-GC16 Anti-Ghosting Refresh Counter
+/// ============================================================================
+/// Tracks reviewed cards since the last full GC16 anti-ghosting refresh.
+/// `interval == 0` disables automatic refreshes (manual-only mode).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AutoRefreshCounter {
+    cards_since_refresh: u32,
+}
+
+impl AutoRefreshCounter {
+    pub fn reset(&mut self) {
+        self.cards_since_refresh = 0;
+    }
+
+    pub fn count(&self) -> u32 {
+        self.cards_since_refresh
+    }
+
+    /// Record one reviewed card. Returns `true` when `interval > 0` and
+    /// `cards_since_refresh` reaches `interval` (resetting the counter).
+    pub fn record_card_reviewed(&mut self, interval: u32) -> bool {
+        if interval == 0 {
+            return false;
+        }
+        self.cards_since_refresh = self.cards_since_refresh.saturating_add(1);
+        if self.cards_since_refresh >= interval {
+            self.cards_since_refresh = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,5 +653,38 @@ mod tests {
             ModalGuard::try_enter(&TEST_MODAL).is_some(),
             "modal guard must allow re-entry after outer dialog drops"
         );
+    }
+
+    #[test]
+    fn auto_refresh_counter_triggers_every_n_cards_and_respects_manual_only_and_reset() {
+        let mut counter = AutoRefreshCounter::default();
+
+        // interval == 0 -> manual-only mode, never triggers
+        for _ in 0..50 {
+            assert!(!counter.record_card_reviewed(0));
+        }
+        assert_eq!(counter.count(), 0);
+
+        // Default 20-card cadence triggers strictly on cards 20 and 40
+        let mut fired_at = Vec::new();
+        for card_num in 1..=45 {
+            if counter.record_card_reviewed(20) {
+                fired_at.push(card_num);
+            }
+        }
+        assert_eq!(fired_at, vec![20, 40]);
+        assert_eq!(counter.count(), 5);
+
+        // Explicit full refresh resets cadence cleanly
+        counter.reset();
+        assert_eq!(counter.count(), 0);
+        for _ in 0..19 {
+            assert!(!counter.record_card_reviewed(20));
+        }
+        assert!(counter.record_card_reviewed(20));
+
+        // interval == 1 fires on every reviewed card
+        assert!(counter.record_card_reviewed(1));
+        assert!(counter.record_card_reviewed(1));
     }
 }

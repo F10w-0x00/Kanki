@@ -2,8 +2,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+#endif
 
 static volatile sig_atomic_t g_sig_write_fd = -1;
 static int g_sig_read_fd = -1;
@@ -145,4 +150,136 @@ void kanki_signal_pipe_close(void) {
 
 int kanki_raise_signal(int signo) {
     return raise(signo);
+}
+
+#ifdef __linux__
+struct kanki_mxcfb_rect {
+    uint32_t top;
+    uint32_t left;
+    uint32_t width;
+    uint32_t height;
+};
+
+struct kanki_mxcfb_alt_buffer_data {
+    uint32_t phys_addr;
+    uint32_t width;
+    uint32_t height;
+    struct kanki_mxcfb_rect alt_update_region;
+};
+
+/* Lab126 Kindle Wario (KPW3 / i.MX6SL / Linux 3.0.35-lab126) MXCFB_SEND_UPDATE (72 bytes) */
+struct kanki_mxcfb_update_data_kindle {
+    struct kanki_mxcfb_rect update_region;
+    uint32_t waveform_mode;
+    uint32_t update_mode;
+    uint32_t update_marker;
+    uint32_t hist_bw_waveform_mode;
+    uint32_t hist_gray_waveform_mode;
+    int32_t temp;
+    uint32_t flags;
+    struct kanki_mxcfb_alt_buffer_data alt_buffer_data;
+};
+
+/* Standard Freescale i.MX50/i.MX6 MXCFB_SEND_UPDATE fallback (64 bytes) */
+struct kanki_mxcfb_update_data_std {
+    struct kanki_mxcfb_rect update_region;
+    uint32_t waveform_mode;
+    uint32_t update_mode;
+    uint32_t update_marker;
+    int32_t temp;
+    uint32_t flags;
+    struct kanki_mxcfb_alt_buffer_data alt_buffer_data;
+};
+
+#define KANKI_MXCFB_SEND_UPDATE_KINDLE _IOW('F', 0x2E, struct kanki_mxcfb_update_data_kindle)
+#define KANKI_MXCFB_SEND_UPDATE_STD    _IOW('F', 0x2E, struct kanki_mxcfb_update_data_std)
+#define KANKI_TEMP_USE_AMBIENT         0x1000
+#define KANKI_WAVEFORM_DU              1U
+#define KANKI_WAVEFORM_GC16_FAST       3U
+#endif
+
+/* Direct /dev/fb0 MXCFB_SEND_UPDATE ioctl for Kindle PW3 EPDC refreshes.
+ * Passing w == 0 || h == 0 refreshes the full framebuffer reported by FBIOGET_VSCREENINFO.
+ * Returns 0 on success, or -1 if /dev/fb0 or MXCFB is unavailable (caller falls back to eips).
+ */
+int kanki_mxcfb_send_update(
+    uint32_t x,
+    uint32_t y,
+    uint32_t w,
+    uint32_t h,
+    uint32_t waveform,
+    uint32_t update_mode,
+    uint32_t marker
+) {
+#ifdef __linux__
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+
+    struct fb_var_screeninfo vinfo;
+    memset(&vinfo, 0, sizeof(vinfo));
+    if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0 && vinfo.xres > 0 && vinfo.yres > 0) {
+        if (w == 0 || h == 0) {
+            x = 0;
+            y = 0;
+            w = vinfo.xres;
+            h = vinfo.yres;
+        } else {
+            if (x >= vinfo.xres || y >= vinfo.yres) {
+                (void)close(fd);
+                return -1;
+            }
+            if (w > vinfo.xres - x) {
+                w = vinfo.xres - x;
+            }
+            if (h > vinfo.yres - y) {
+                h = vinfo.yres - y;
+            }
+        }
+    }
+    if (w == 0 || h == 0) {
+        (void)close(fd);
+        return -1;
+    }
+
+    struct kanki_mxcfb_update_data_kindle upd;
+    memset(&upd, 0, sizeof(upd));
+    upd.update_region.top = y;
+    upd.update_region.left = x;
+    upd.update_region.width = w;
+    upd.update_region.height = h;
+    upd.waveform_mode = waveform;
+    upd.update_mode = update_mode;
+    upd.update_marker = marker;
+    upd.hist_bw_waveform_mode = KANKI_WAVEFORM_DU;
+    upd.hist_gray_waveform_mode = KANKI_WAVEFORM_GC16_FAST;
+    upd.temp = KANKI_TEMP_USE_AMBIENT;
+    upd.flags = 0;
+
+    int rc = ioctl(fd, KANKI_MXCFB_SEND_UPDATE_KINDLE, &upd);
+    if (rc < 0 && (errno == EINVAL || errno == ENOTTY)) {
+        struct kanki_mxcfb_update_data_std std_upd;
+        memset(&std_upd, 0, sizeof(std_upd));
+        std_upd.update_region = upd.update_region;
+        std_upd.waveform_mode = waveform;
+        std_upd.update_mode = update_mode;
+        std_upd.update_marker = marker;
+        std_upd.temp = KANKI_TEMP_USE_AMBIENT;
+        std_upd.flags = 0;
+        rc = ioctl(fd, KANKI_MXCFB_SEND_UPDATE_STD, &std_upd);
+    }
+
+    (void)close(fd);
+    return rc == 0 ? 0 : -1;
+#else
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)waveform;
+    (void)update_mode;
+    (void)marker;
+    return -1;
+#endif
 }

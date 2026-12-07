@@ -1,17 +1,22 @@
 //! Kindle PW3 Hardware Integration:
 //! - Native Lab126 LIPC virtual keyboard (com.lab126.keyboard open/close)
-//! - Hardware GC16 full-screen e-ink refresh (/usr/sbin/eips -f "" with safe fallback)
+//! - Direct `/dev/fb0` MXCFB EPDC waveform refreshes (DU/GL16/GC16) with reaped `eips -f` fallback
 //! - Background LIPC powerd/volumd lifecycle watchers (sleep/wake & USB unmount/mount)
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
+use crate::ffi::eink::{
+    send_mxcfb_update, UPDATE_MODE_FULL, UPDATE_MODE_PARTIAL, WAVEFORM_MODE_GC16,
+};
 use crate::logic::{parse_lipc_lifecycle_event, DeviceLifecycleEvent};
 use crate::posix::spawn_detached_quiet;
 
 pub const APP_ID: &str = "com.kanki.app";
+static MXCFB_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
 pub struct LipcWatcher {
     children: Vec<Child>,
@@ -118,8 +123,35 @@ pub fn close_keyboard() {
     }
 }
 
+/// Trigger a targeted hardware EPDC waveform refresh for rectangle `(x, y, w, h)`
+/// via direct `/dev/fb0` `MXCFB_SEND_UPDATE` (`DU` / `GL16` / `GC16`, partial or full).
+/// Passing `w == 0 || h == 0` targets the full framebuffer. Returns `true` on success.
+pub fn trigger_region_refresh(
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    waveform: u32,
+    full: bool,
+) -> bool {
+    let mode = if full {
+        UPDATE_MODE_FULL
+    } else {
+        UPDATE_MODE_PARTIAL
+    };
+    send_mxcfb_update(x, y, w, h, waveform, mode)
+}
+
 /// Trigger true hardware GC16 full-screen waveform flash to clear e-ink ghosting.
+/// Prefers direct `/dev/fb0` `MXCFB_SEND_UPDATE` (zero fork, zero log noise) with safe
+/// reaped `/usr/sbin/eips -f` / `lipc-send-event` fallback when `/dev/fb0` is unavailable.
 pub fn trigger_full_refresh() {
+    if trigger_region_refresh(0, 0, 0, 0, WAVEFORM_MODE_GC16, true) {
+        return;
+    }
+    if !MXCFB_FALLBACK_LOGGED.swap(true, Ordering::Relaxed) {
+        println!("[EINK] Direct /dev/fb0 mxcfb ioctl unavailable; using eips/lipc fallback.");
+    }
     if Path::new("/usr/sbin/eips").exists() {
         println!("[EINK] Triggering hardware GC16 full refresh via eips -f...");
         if let Err(e) = spawn_detached_quiet("/usr/sbin/eips", &["-f", ""]) {

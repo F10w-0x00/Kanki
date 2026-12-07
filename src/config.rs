@@ -1,6 +1,6 @@
 //! Minimalist, power-loss-safe application configuration (config.ini) for Kanki.
-//! Built-in defaults (20s circular focus timer, 20-card auto GC16 refresh) are intentionally
-//! non-configurable in the UI to keep settings radically focused.
+//! Built-in 20s circular focus timer plus configurable `refresh_interval_cards`
+//! (default 20 cards, 0 = manual only) keep settings focused and E-Ink crisp.
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ pub const DEFAULT_FONT_SIZE_PX: u32 = 42;
 pub const MIN_FONT_SIZE_PX: u32 = 28;
 pub const MAX_FONT_SIZE_PX: u32 = 54;
 pub const BUILTIN_FOCUS_TIMER_SECS: u32 = 20;
+pub const DEFAULT_REFRESH_INTERVAL_CARDS: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
@@ -26,6 +27,8 @@ pub struct AppConfig {
     pub font_sans_path: String,
     pub font_mono_path: String,
     pub font_cjk_path: String,
+    /// Auto full GC16 anti-ghosting refresh cadence in reviewed cards (0 = manual only).
+    pub refresh_interval_cards: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,6 +61,7 @@ impl AppConfig {
             font_sans_path: String::new(),
             font_mono_path: String::new(),
             font_cjk_path: String::new(),
+            refresh_interval_cards: DEFAULT_REFRESH_INTERVAL_CARDS,
         }
     }
 
@@ -79,11 +83,12 @@ impl AppConfig {
         if let Ok(content) = fs::read_to_string(&path) {
             config.parse_ini_str(&content);
             println!(
-                "[CONFIG] Loaded {:?} (hkey_len={}, font_size_px={}, lang={}, sync_endpoint_cache={:?})",
+                "[CONFIG] Loaded {:?} (hkey_len={}, font_size_px={}, lang={}, refresh_interval_cards={}, sync_endpoint_cache={:?})",
                 path,
                 config.hkey.len(),
                 config.font_size_px,
                 config.language.as_code(),
+                config.refresh_interval_cards,
                 config.sync_endpoint_cache
             );
         } else {
@@ -135,6 +140,11 @@ impl AppConfig {
                     "font_cjk_path" => {
                         self.font_cjk_path = val.to_string();
                     }
+                    "refresh_interval_cards" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            self.refresh_interval_cards = n;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -179,7 +189,7 @@ impl AppConfig {
 
     pub fn serialize_ini(&self) -> String {
         format!(
-            "[General]\ncollection_dir={}\nhkey={}\nsync_server={}\nsync_endpoint_cache={}\nfont_size_px={}\nlanguage={}\nfont_sans_path={}\nfont_mono_path={}\nfont_cjk_path={}\n",
+            "[General]\ncollection_dir={}\nhkey={}\nsync_server={}\nsync_endpoint_cache={}\nfont_size_px={}\nlanguage={}\nfont_sans_path={}\nfont_mono_path={}\nfont_cjk_path={}\nrefresh_interval_cards={}\n",
             sanitize_ini_value(&self.collection_dir),
             sanitize_ini_value(&self.hkey),
             sanitize_ini_value(&self.sync_server),
@@ -188,7 +198,8 @@ impl AppConfig {
             self.language.as_code(),
             sanitize_ini_value(&self.font_sans_path),
             sanitize_ini_value(&self.font_mono_path),
-            sanitize_ini_value(&self.font_cjk_path)
+            sanitize_ini_value(&self.font_cjk_path),
+            self.refresh_interval_cards
         )
     }
 
@@ -687,7 +698,32 @@ mod tests {
         assert!(cfg.hkey.is_empty());
         assert_eq!(cfg.font_size_px, 42);
         assert_eq!(cfg.language, UiLang::En);
+        assert_eq!(cfg.refresh_interval_cards, DEFAULT_REFRESH_INTERVAL_CARDS);
         assert_eq!(BUILTIN_FOCUS_TIMER_SECS, 20);
+    }
+
+    #[test]
+    fn refresh_interval_cards_parses_zero_manual_default_and_roundtrips() {
+        let mut cfg = AppConfig::default_at(PathBuf::from("test_refresh.ini"));
+        assert_eq!(cfg.refresh_interval_cards, 20);
+
+        cfg.parse_ini_str("[General]\nrefresh_interval_cards=0\n");
+        assert_eq!(cfg.refresh_interval_cards, 0, "0 must enable manual-only mode");
+
+        cfg.parse_ini_str("[General]\nrefresh_interval_cards=15\n");
+        assert_eq!(cfg.refresh_interval_cards, 15);
+
+        // Malformed values must leave existing valid setting intact
+        cfg.parse_ini_str("[General]\nrefresh_interval_cards=invalid\n");
+        assert_eq!(cfg.refresh_interval_cards, 15);
+        cfg.parse_ini_str("[General]\nrefresh_interval_cards=-5\n");
+        assert_eq!(cfg.refresh_interval_cards, 15);
+
+        let ini = cfg.serialize_ini();
+        assert!(ini.contains("refresh_interval_cards=15\n"));
+        let mut reloaded = AppConfig::default_at(PathBuf::from("test_refresh.ini"));
+        reloaded.parse_ini_str(&ini);
+        assert_eq!(reloaded.refresh_interval_cards, 15);
     }
 
     #[test]
@@ -951,9 +987,9 @@ mod tests {
         cfg.font_sans_path = "user_fonts/MySans.ttf\nlanguage=zh".to_string();
 
         let ini = cfg.serialize_ini();
-        // Every non-empty line must be either [General] or one of the 9 legitimate keys
+        // Every non-empty line must be either [General] or one of the 10 legitimate keys
         let lines: Vec<&str> = ini.lines().collect();
-        assert_eq!(lines.len(), 10, "injected newlines must not create extra INI lines");
+        assert_eq!(lines.len(), 11, "injected newlines must not create extra INI lines");
         assert!(!ini.contains('\r'), "CR characters must be stripped from INI");
         assert!(!ini.contains('\0'), "NUL characters must be stripped from INI");
         assert_eq!(lines[0], "[General]");

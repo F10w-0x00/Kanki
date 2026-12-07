@@ -2,5 +2,6 @@
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
 pub mod cairo;
+pub mod eink;
 pub mod gtk;
 pub mod webkit;

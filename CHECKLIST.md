@@ -12,9 +12,9 @@
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
-| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 4 | In Progress |
+| **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 5 | In Progress |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **22** | **22 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **23** | **23 / 39** |
 
 ---
 
@@ -161,7 +161,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
 
 ## Tier P1: Performance, E-Ink UX & SRS Fidelity
 
-- [ ] **P1-1: Implement direct `/dev/fb0` `mxcfb` ioctl E-Ink driver & configurable N-card auto-GC16 refresh**
+- [x] **P1-1: Implement direct `/dev/fb0` `mxcfb` ioctl E-Ink driver & configurable N-card auto-GC16 refresh**
   - **Scope**: Implement KPW3 `MXCFB_SEND_UPDATE` ioctl on `/dev/fb0` inside `src/ffi/eink.rs` + `src/ui/eink.rs` (supporting targeted rect `DU`/`GL16`/`GC16` updates with safe reaped `eips -f` fallback when `/dev/fb0` is unavailable). Add a review card counter triggering automatic full GC16 anti-ghosting refresh every `refresh_interval_cards` cards (default `20` in `config.ini`, `0` = manual only), and trigger clean refreshes on Settings open and Login->Decks transitions.
   - **Targets**: `src/ffi/eink.rs`, `src/ui/eink.rs`, `src/config.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Unit test verifies `refresh_interval_cards` config parsing (`0` = manual only, default `20`) and N-card trigger cadence; on-device test confirms full GC16 flash fires cleanly every 20 cards without `eips` log noise or fork overhead.

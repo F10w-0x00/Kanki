@@ -14,6 +14,15 @@ extern "C" {
 #[cfg(all(test, unix))]
 extern "C" {
     fn kanki_raise_signal(signo: std::ffi::c_int) -> std::ffi::c_int;
+    fn kanki_mxcfb_send_update(
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        waveform: u32,
+        update_mode: u32,
+        marker: u32,
+    ) -> std::ffi::c_int;
 }
 
 fn reaper_queue() -> &'static Mutex<Vec<Child>> {
@@ -211,5 +220,13 @@ mod tests {
 
         close_signal_pipe();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mxcfb_send_update_links_and_returns_safely_on_non_epdc_host() {
+        // On non-Kindle CI/dev hosts without an MXC EPDC framebuffer, the ioctl helper
+        // must fail cleanly with -1 so `ui::eink::trigger_full_refresh` falls back safely.
+        let rc = unsafe { kanki_mxcfb_send_update(0, 0, 1072, 1448, 2, 1, 1) };
+        assert_eq!(rc, -1);
     }
 }
