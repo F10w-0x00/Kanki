@@ -2,7 +2,7 @@
 //! - Top 84px bar: < 牌组 | Deck Name | New + Learn + Review (active underlined) | 1/2 | 撤销 | ··· | 20s Circle
 //! - Middle 1236px WebKitWebView: loaded ONCE (views/card.html), GDK-level zero-bar swipe/tap paging
 //! - Bottom 128px bar: 显示答案 / 4-tier (interval + 重来/困难/良好/简单) / 返回牌组大厅
-use std::ffi::CString;
+use std::ffi::{c_void, CString};
 use std::ptr;
 
 use anki::scheduler::answering::Rating;
@@ -148,7 +148,37 @@ impl ReviewView {
         gtk_box_pack_end(top_hbox, timer_wrap, FALSE, FALSE, 0);
 
         // 2. Resident Card Canvas (WebKitWebView — loaded ONCE, GDK gesture interception)
+        // Lock WebKitGTK 1.0 to DOCUMENT_VIEWER cache model & strip browser-only features
+        // so single-process RSS stays minimal and no cache/DB writes hit /mnt/us eMMC flash.
+        webkit_set_cache_model(WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
+        println!(
+            "[REVIEW] WebKitGTK 1.0 cache model -> DOCUMENT_VIEWER (active={})",
+            webkit_get_cache_model()
+        );
         let webview = webkit_web_view_new();
+        let settings = webkit_web_view_get_settings(webview);
+        if !settings.is_null() {
+            const DISABLE_PROPS: &[&str] = &[
+                "enable-plugins",
+                "enable-page-cache",
+                "enable-html5-local-storage",
+                "enable-html5-database",
+                "enable-offline-web-application-cache",
+                "enable-dns-prefetching",
+                "enable-spell-checking",
+                "enable-smooth-scrolling",
+            ];
+            for prop in DISABLE_PROPS {
+                if let Ok(c_prop) = CString::new(*prop) {
+                    g_object_set(
+                        settings as gpointer,
+                        c_prop.as_ptr(),
+                        FALSE,
+                        ptr::null::<c_void>(),
+                    );
+                }
+            }
+        }
         gtk_widget_add_events(
             webview,
             GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK,

@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 10 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 11 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **15** | **15 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **16** | **16 / 39** |
 
 ---
 
@@ -137,7 +137,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/anki/mod.rs`, `src/anki/sync.rs`
   - **Acceptance Criteria**: Unit test queries `PRAGMA cache_size` on an opened `AnkiService` collection and asserts `-4096`; on-device KPW3 check confirms reduced RSS headroom.
 
-- [ ] **P0-9: Tune WebKitGTK 1.0 (`DOCUMENT_VIEWER` cache model, settings lockdown & off-flash cache)**
+- [x] **P0-9: Tune WebKitGTK 1.0 (`DOCUMENT_VIEWER` cache model, settings lockdown & off-flash cache)**
   - **Scope**: Extend `src/ffi/webkit.rs` with `webkit_set_cache_model`, `webkit_web_view_get_settings`, and `g_object_set` bindings. On startup, set `WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER` (0) and disable `enable-plugins`, `enable-page-cache`, `enable-html5-local-storage`, `enable-html5-database`, `enable-offline-web-application-cache`, `enable-dns-prefetching`, `enable-spell-checking`, and `enable-smooth-scrolling`. In launcher script `kanki.sh`, point `XDG_CACHE_HOME=/tmp/kanki_xdg/cache` and `XDG_DATA_HOME=/tmp/kanki_xdg/data` so WebKit1 never writes cache/DB files to `/mnt/us` eMMC flash.
   - **Targets**: `src/ffi/webkit.rs`, `src/ui/review_view.rs`, `tools/deploy_to_kindle.py`
   - **Acceptance Criteria**: Binary passes `check_symbols.py` and `check_dt_needed.py` (all symbols in `libwebkitgtk-1.0.so.0`); on-device `lsof`/directory check confirms 0 WebKit cache writes under `/mnt/us/`.
