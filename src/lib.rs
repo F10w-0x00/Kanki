@@ -3,3 +3,4 @@ pub mod anki;
 pub mod config;
 pub mod i18n;
 pub mod logic;
+pub mod posix;

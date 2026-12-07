@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 6 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 7 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **11** | **11 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **12** | **12 / 39** |
 
 ---
 
@@ -147,7 +147,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `views/card.html`, `views/card.js`, `src/ui/mod.rs`
   - **Acceptance Criteria**: `tools/test_card_engine.js` verifies `jax.Remove()` is invoked before every slot reuse and `resetForExit()` clears slots; `tools/check_es5.js` passes; on-device 100-card stress test holds Kanki RSS `<= 40 MiB` with `<= 2 MiB` net growth.
 
-- [ ] **P0-11: Fix zombie `<defunct>` child process leak in `src/ui/eink.rs`**
+- [x] **P0-11: Fix zombie `<defunct>` child process leak in `src/ui/eink.rs`**
   - **Scope**: Set `SIGCHLD` disposition to `SIG_IGN` (with `SA_NOCLDWAIT`) at startup OR reap every spawned `Child` (`eips`, `lipc-set-prop`, `lipc-send-event`) cleanly on a dedicated helper/non-blocking reaper so no child process ever remains `<defunct>`. Also redirect `eips` stdout/stderr to `/dev/null` to eliminate the 2-line `update_to_display` / `swipe feature is not supported` log spam.
   - **Targets**: `src/ui/eink.rs`, `src/ui/mod.rs`
   - **Acceptance Criteria**: Running 50+ refresh/keyboard invocations on Linux leaves 0 `<defunct>` child processes under Kanki's PID in `/proc` / `ps`.

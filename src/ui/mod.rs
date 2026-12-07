@@ -122,6 +122,10 @@ pub fn run_application() {
     println!(" Target: Kindle Paperwhite 3 (1072x1448 @ 300 PPI)  ");
     println!("====================================================");
 
+    if let Err(e) = crate::posix::install_sigchld_auto_reap() {
+        eprintln!("[HOST] Warning: {}", e);
+    }
+
     let config = AppConfig::load();
     let clock_err = validate_system_clock(std::time::SystemTime::now()).err();
     let (col_path, media_path, media_db_path) = config.get_resolved_collection_paths();
