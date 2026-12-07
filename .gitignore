@@ -1,0 +1,17 @@
+# Build outputs & caches
+/build/
+/target/
+/node_modules/
+*.tmp
+
+# Private local font overrides (never redistribute proprietary user fonts)
+/user_fonts/
+/views/fonts/user/
+
+# Runtime & diagnostic logs
+*.log
+*.log.prev
+
+# OS / Editor cruft
+.DS_Store
+Thumbs.db
