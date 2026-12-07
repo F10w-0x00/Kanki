@@ -48,6 +48,11 @@ pub const GDK_POINTER_MOTION_MASK: c_int = 1 << 2;
 pub const GDK_BUTTON_PRESS_MASK: c_int = 1 << 8;
 pub const GDK_BUTTON_RELEASE_MASK: c_int = 1 << 9;
 
+pub const GDK_BUTTON_PRESS: c_int = 4;
+pub const GDK_2BUTTON_PRESS: c_int = 5;
+pub const GDK_3BUTTON_PRESS: c_int = 6;
+pub const GDK_BUTTON_RELEASE: c_int = 7;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct GdkRectangle {

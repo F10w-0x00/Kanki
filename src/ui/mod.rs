@@ -30,7 +30,10 @@ use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::i18n::UiLang;
-use crate::logic::{js_safe_json, CardGesture, DeviceLifecycleEvent};
+use crate::logic::{
+    is_primary_button_press, is_primary_button_release, js_safe_json, CardGesture,
+    DeviceLifecycleEvent, TapDebouncer,
+};
 use crate::ui::deck_view::{DeckAction, DeckView};
 use crate::ui::review_view::{exec_card_script, ReviewAction, ReviewStage, ReviewView};
 use crate::ui::settings_view::{SettingsAction, SettingsView};
@@ -96,6 +99,7 @@ struct AppController {
     signal_watch_id: Option<guint>,
     lipc_watcher: Option<eink::LipcWatcher>,
     storage_suspended: bool,
+    debouncer: TapDebouncer,
 }
 
 fn with_app<F, R>(f: F) -> Option<R>
@@ -265,6 +269,7 @@ pub fn run_application() {
                 signal_watch_id: None,
                 lipc_watcher: None,
                 storage_suspended: false,
+                debouncer: TapDebouncer::default(),
             });
         });
 
@@ -562,6 +567,7 @@ fn handle_deck_action(action: DeckAction) {
                 if !app.anki.is_open() {
                     return Err(app.config.language.banner_db_not_open().to_string());
                 }
+                app.debouncer.record_transition();
                 app.needs_clean_refresh = true;
                 app.anki.enter_deck(did)
             });
@@ -587,6 +593,7 @@ fn handle_review_action(action: ReviewAction) {
         ReviewAction::None => {}
         ReviewAction::BackToDecks => {
             let cp_err = with_app(|app| {
+                app.debouncer.record_transition();
                 clear_review_notice_in(app);
                 unsafe { app.review_view.timer.hide() };
                 let cp_err = match app.anki.wal_checkpoint() {
@@ -618,6 +625,7 @@ fn handle_review_action(action: ReviewAction) {
                 if app.review_view.stage != ReviewStage::Unflipped {
                     return None;
                 }
+                app.debouncer.record_transition();
                 clear_review_notice_in(app);
                 app.review_view.stage = ReviewStage::Flipped;
                 unsafe {
@@ -641,6 +649,7 @@ fn handle_review_action(action: ReviewAction) {
                 let cid = app.review_view.active_card_id?;
                 let prefetched = app.review_view.prefetched_card_id;
                 let lang = app.config.language;
+                app.debouncer.record_transition();
                 let res = app.anki.rate_card(cid, rating, prefetched);
                 let recovered = app.anki.take_rate_recovered();
                 Some((res, recovered, lang))
@@ -732,6 +741,7 @@ fn start_collection_sync(mode: SyncMode) {
         if app.config.hkey.trim().is_empty() {
             return Err(Some(lang.msg_login_required()));
         }
+        app.debouncer.record_transition();
         let (col_path, media_dir, media_db) = app.config.get_resolved_collection_paths();
         if let Some(parent) = col_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -852,11 +862,26 @@ unsafe extern "C" fn on_choice_expose(
     TRUE
 }
 
+unsafe fn is_valid_press_event(event: *mut GdkEventButton) -> bool {
+    if event.is_null() {
+        return false;
+    }
+    (*event).type_ == GDK_BUTTON_PRESS
+        && is_primary_button_press((*event).type_, (*event).button)
+}
+
+unsafe fn is_valid_release_event(event: *mut GdkEventButton) -> bool {
+    !event.is_null() && is_primary_button_release((*event).button)
+}
+
 unsafe extern "C" fn on_choice_press(
     _w: *mut GtkWidget,
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
     let x = (*event).x;
     let y = (*event).y;
     CHOICE_DIALOG.with(|cell| {
@@ -877,6 +902,9 @@ unsafe extern "C" fn on_choice_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let x = (*event).x;
     let y = (*event).y;
     let picked: Option<(*mut GtkWidget, i32)> = CHOICE_DIALOG.with(|cell| {
@@ -1095,7 +1123,7 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
         match ev {
             DeviceLifecycleEvent::SuspendStorage => {
                 with_app(|app| {
-                    unsafe { app.review_view.timer.hide() };
+                    app.review_view.timer.hide();
                     if app.anki.is_open() {
                         println!(
                             "[LIFECYCLE] Suspending storage (sleep/USB): checkpointing & closing DB..."
@@ -1133,10 +1161,9 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                                     data.studied_today,
                                 );
                             }
-                            let on_review = unsafe {
-                                app.deck_view.queue_redraw_all();
-                                gtk_notebook_get_current_page(app.notebook) == PAGE_REVIEW
-                            };
+                            app.deck_view.queue_redraw_all();
+                            let on_review =
+                                gtk_notebook_get_current_page(app.notebook) == PAGE_REVIEW;
                             if on_review && app.review_view.active_card_id.is_some() {
                                 match app.anki.refresh_current_immediate() {
                                     Ok(adv) => Some(adv),
@@ -1231,7 +1258,14 @@ unsafe extern "C" fn on_deck_top_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
-    with_app(|app| app.deck_view.on_top_press((*event).x, (*event).y));
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
+    with_app(|app| {
+        if app.debouncer.allow() {
+            app.deck_view.on_top_press((*event).x, (*event).y);
+        }
+    });
     TRUE
 }
 
@@ -1240,6 +1274,9 @@ unsafe extern "C" fn on_deck_top_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let act = with_app(|app| app.deck_view.on_top_release((*event).x, (*event).y))
         .unwrap_or(DeckAction::None);
     handle_deck_action(act);
@@ -1262,7 +1299,14 @@ unsafe extern "C" fn on_deck_list_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
-    with_app(|app| app.deck_view.on_list_press((*event).x, (*event).y));
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
+    with_app(|app| {
+        if app.debouncer.allow() {
+            app.deck_view.on_list_press((*event).x, (*event).y);
+        }
+    });
     TRUE
 }
 
@@ -1271,6 +1315,9 @@ unsafe extern "C" fn on_deck_list_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let act = with_app(|app| app.deck_view.on_list_release((*event).x, (*event).y))
         .unwrap_or(DeckAction::None);
     handle_deck_action(act);
@@ -1293,7 +1340,14 @@ unsafe extern "C" fn on_deck_footer_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
-    with_app(|app| app.deck_view.on_footer_press((*event).x, (*event).y));
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
+    with_app(|app| {
+        if app.debouncer.allow() {
+            app.deck_view.on_footer_press((*event).x, (*event).y);
+        }
+    });
     TRUE
 }
 
@@ -1302,6 +1356,9 @@ unsafe extern "C" fn on_deck_footer_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let act = with_app(|app| app.deck_view.on_footer_release((*event).x, (*event).y))
         .unwrap_or(DeckAction::None);
     handle_deck_action(act);
@@ -1326,7 +1383,14 @@ unsafe extern "C" fn on_review_top_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
-    with_app(|app| app.review_view.on_top_press((*event).x, (*event).y));
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
+    with_app(|app| {
+        if app.debouncer.allow() {
+            app.review_view.on_top_press((*event).x, (*event).y);
+        }
+    });
     TRUE
 }
 
@@ -1335,6 +1399,9 @@ unsafe extern "C" fn on_review_top_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let act = with_app(|app| app.review_view.on_top_release((*event).x, (*event).y))
         .unwrap_or(ReviewAction::None);
     handle_review_action(act);
@@ -1357,7 +1424,14 @@ unsafe extern "C" fn on_review_bottom_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
-    with_app(|app| app.review_view.on_bottom_press((*event).x, (*event).y));
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
+    with_app(|app| {
+        if app.debouncer.allow() {
+            app.review_view.on_bottom_press((*event).x, (*event).y);
+        }
+    });
     TRUE
 }
 
@@ -1366,6 +1440,9 @@ unsafe extern "C" fn on_review_bottom_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let act = with_app(|app| app.review_view.on_bottom_release((*event).x, (*event).y))
         .unwrap_or(ReviewAction::None);
     handle_review_action(act);
@@ -1378,7 +1455,14 @@ unsafe extern "C" fn on_card_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
-    with_app(|app| app.review_view.on_card_press((*event).x, (*event).y));
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
+    with_app(|app| {
+        if app.debouncer.allow() {
+            app.review_view.on_card_press((*event).x, (*event).y);
+        }
+    });
     TRUE // Consume so WebKit never starts accidental text selection or inertial drag!
 }
 
@@ -1395,6 +1479,9 @@ unsafe extern "C" fn on_card_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let gesture = with_app(|app| app.review_view.on_card_release((*event).x, (*event).y))
         .unwrap_or(CardGesture::None);
     match gesture {
@@ -1534,6 +1621,9 @@ unsafe extern "C" fn on_settings_top_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
     with_app(|app| app.settings_view.on_top_press((*event).x, (*event).y));
     TRUE
 }
@@ -1543,6 +1633,9 @@ unsafe extern "C" fn on_settings_top_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let back = with_app(|app| app.settings_view.on_top_release((*event).x, (*event).y))
         .unwrap_or(false);
     if back {
@@ -1600,6 +1693,9 @@ unsafe extern "C" fn on_settings_ctrl_press(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_press_event(event) {
+        return TRUE;
+    }
     with_app(|app| app.settings_view.on_ctrl_press((*event).x, (*event).y));
     TRUE
 }
@@ -1609,6 +1705,9 @@ unsafe extern "C" fn on_settings_ctrl_release(
     event: *mut GdkEventButton,
     _data: gpointer,
 ) -> gboolean {
+    if !is_valid_release_event(event) {
+        return TRUE;
+    }
     let act = with_app(|app| app.settings_view.on_ctrl_release((*event).x, (*event).y))
         .unwrap_or(SettingsAction::None);
     handle_settings_action(act);

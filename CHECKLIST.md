@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 9 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 10 | In Progress |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **14** | **14 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **15** | **15 / 39** |
 
 ---
 
@@ -127,7 +127,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/mod.rs`, `src/ui/review_view.rs`
   - **Acceptance Criteria**: Unit test encodes card HTML/CSS containing `\u{2028}`, `\u{2029}`, and `</script>`, asserts no raw U+2028/U+2029 remain, and JS test parses the generated script cleanly under strict ES5 (`acorn` `ecmaVersion: 5`).
 
-- [ ] **P0-7: Add 250–350ms post-transition tap debounce & strict `GDK_BUTTON_PRESS`/`button == 1` filtering**
+- [x] **P0-7: Add 250–350ms post-transition tap debounce & strict `GDK_BUTTON_PRESS`/`button == 1` filtering**
   - **Scope**: Filter all `button-press-event` callbacks in `src/ui/mod.rs` to accept only `(*event).type_ == GDK_BUTTON_PRESS` (ignoring `GDK_2BUTTON_PRESS`/`GDK_3BUTTON_PRESS`) and `(*event).button == 1`. Add a monotonic timestamp guard (300ms cooldown) after `FlipCard`, `Rate`, `SelectDeck`, `BackToDecks`, and `Sync` transitions so E-Ink visual lag cannot cause double-taps on overlapping `BTN_FULL`/`rate_rect(0..3)` hitboxes to submit accidental SRS grades or trigger duplicate syncs.
   - **Targets**: `src/ffi/gtk.rs`, `src/ui/mod.rs`, `src/ui/review_view.rs`, `src/logic/mod.rs`
   - **Acceptance Criteria**: Pure-Rust unit tests verify rapid press sequences (`< 300ms` after flip/rate) are rejected and `GDK_2BUTTON_PRESS`/non-primary buttons are ignored; normal taps `>= 300ms` pass immediately.

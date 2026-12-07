@@ -3,6 +3,8 @@
 //! - Auto-expanded paginated Deck Browser state & hit-testing
 //! - GDK-level zero-bar swipe & tap-zone gesture classifier
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
 use crate::anki::DeckItem;
 use crate::config::BUILTIN_FOCUS_TIMER_SECS;
 
@@ -304,6 +306,68 @@ pub fn js_safe_json(raw: &str) -> String {
     out
 }
 
+/// ============================================================================
+/// 6. E-Ink Post-Transition Tap Debouncer & Primary-Button Event Filter
+/// ============================================================================
+pub const GDK_EVENT_BUTTON_PRESS: i32 = 4;
+pub const PRIMARY_MOUSE_BUTTON: u32 = 1;
+pub const TRANSITION_DEBOUNCE_MS: u64 = 300;
+
+/// Accept only single primary-button press events (`GDK_BUTTON_PRESS == 4`,
+/// `button == 1`), ignoring synthetic `GDK_2BUTTON_PRESS`/`GDK_3BUTTON_PRESS`
+/// and non-primary buttons.
+pub fn is_primary_button_press(event_type: i32, button: u32) -> bool {
+    event_type == GDK_EVENT_BUTTON_PRESS && button == PRIMARY_MOUSE_BUTTON
+}
+
+/// Accept only primary-button release events (`button == 1`).
+pub fn is_primary_button_release(button: u32) -> bool {
+    button == PRIMARY_MOUSE_BUTTON
+}
+
+/// Monotonic cooldown guard that rejects bounced E-Ink double-taps immediately
+/// after major UI state transitions (`FlipCard`, `Rate`, `SelectDeck`,
+/// `BackToDecks`, `Sync`).
+#[derive(Debug, Clone)]
+pub struct TapDebouncer {
+    cooldown: Duration,
+    blocked_until: Option<Instant>,
+}
+
+impl Default for TapDebouncer {
+    fn default() -> Self {
+        Self::new(TRANSITION_DEBOUNCE_MS)
+    }
+}
+
+impl TapDebouncer {
+    pub fn new(cooldown_ms: u64) -> Self {
+        Self {
+            cooldown: Duration::from_millis(cooldown_ms),
+            blocked_until: None,
+        }
+    }
+
+    pub fn record_transition_at(&mut self, now: Instant) {
+        self.blocked_until = Some(now + self.cooldown);
+    }
+
+    pub fn record_transition(&mut self) {
+        self.record_transition_at(Instant::now());
+    }
+
+    pub fn allow_at(&self, now: Instant) -> bool {
+        match self.blocked_until {
+            Some(until) => now >= until,
+            None => true,
+        }
+    }
+
+    pub fn allow(&self) -> bool {
+        self.allow_at(Instant::now())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +486,42 @@ mod tests {
             serde_json::from_str(&safe).expect("escaped JSON must remain valid RFC 8259 JSON");
         assert_eq!(parsed["question_html"].as_str(), Some(html));
         assert_eq!(parsed["css"].as_str(), Some(css));
+    }
+
+    #[test]
+    fn primary_button_filter_rejects_double_press_and_non_primary_buttons() {
+        assert!(is_primary_button_press(GDK_EVENT_BUTTON_PRESS, 1));
+        assert!(!is_primary_button_press(5, 1)); // GDK_2BUTTON_PRESS
+        assert!(!is_primary_button_press(6, 1)); // GDK_3BUTTON_PRESS
+        assert!(!is_primary_button_press(GDK_EVENT_BUTTON_PRESS, 2)); // middle click
+        assert!(!is_primary_button_press(GDK_EVENT_BUTTON_PRESS, 3)); // right click
+        assert!(is_primary_button_release(1));
+        assert!(!is_primary_button_release(3));
+    }
+
+    #[test]
+    fn tap_debouncer_blocks_rapid_taps_and_allows_after_300ms() {
+        let mut debouncer = TapDebouncer::default();
+        let t0 = Instant::now();
+        assert!(debouncer.allow_at(t0), "initial tap must be allowed");
+
+        debouncer.record_transition_at(t0);
+        assert!(!debouncer.allow_at(t0), "0ms after flip/rate must be blocked");
+        assert!(
+            !debouncer.allow_at(t0 + Duration::from_millis(150)),
+            "150ms double-tap must be blocked"
+        );
+        assert!(
+            !debouncer.allow_at(t0 + Duration::from_millis(299)),
+            "299ms double-tap must still be blocked"
+        );
+        assert!(
+            debouncer.allow_at(t0 + Duration::from_millis(300)),
+            "300ms normal tap must pass immediately"
+        );
+        assert!(
+            debouncer.allow_at(t0 + Duration::from_millis(500)),
+            "500ms normal tap must pass"
+        );
     }
 }
