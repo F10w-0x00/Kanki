@@ -26,6 +26,7 @@
     var prefetchedBackRaw = '';
 
     var pendingBackRender = null;
+    var pendingBackTimer = null;
     var pendingPrefetchTimer = null;
 
     // DOM References
@@ -529,6 +530,22 @@
             showProcessingMessages: false,
             messageStyle: 'none',
             skipStartupTypeset: true,
+            showMathMenu: false,
+            showMathMenuMSIE: false,
+            menuSettings: {
+                zoom: 'None',
+                assistiveMML: false,
+                FastPreview: false,
+                inTabOrder: false,
+                collapsible: false,
+                autocollapse: false,
+                explorer: false
+            },
+            'fast-preview': { disabled: true },
+            AssistiveMML: { disabled: true },
+            MathEvents: { hover: 0 },
+            MathMenu: { showRenderer: false, showContext: false, showLocale: false },
+            MathZoom: { styles: {} },
             extensions: ['tex2jax.js'],
             jax: ['input/TeX', 'output/HTML-CSS'],
             tex2jax: {
@@ -566,11 +583,42 @@
     }
 
     // 8. Core Typesetting Function (Pure MathJax 2.7.9 with atomic single-frame e-ink reveal)
+    function clearSlotJax(el) {
+        if (!el) return;
+        try {
+            if (window.MathJax && window.MathJax.Hub && typeof window.MathJax.Hub.getAllJax === 'function') {
+                var jaxes = window.MathJax.Hub.getAllJax(el);
+                if (jaxes && jaxes.length) {
+                    for (var i = 0; i < jaxes.length; i++) {
+                        if (jaxes[i] && typeof jaxes[i].Remove === 'function') {
+                            jaxes[i].Remove();
+                        }
+                    }
+                }
+            }
+        } catch (e) {
+            // Ignore teardown errors if MathJax has not finished booting
+        }
+        el.innerHTML = '';
+    }
+
+    function clearAllSlots() {
+        var cards = [cardAFront, cardABack, cardBFront, cardBBack];
+        for (var i = 0; i < cards.length; i++) {
+            clearSlotJax(cards[i]);
+        }
+        var views = [slotAFront, slotABack, slotBFront, slotBBack];
+        for (var j = 0; j < views.length; j++) {
+            if (views[j]) views[j].scrollTop = 0;
+        }
+    }
+
     function renderIntoElement(cardEl, rawHtml, expectedGen, hideUntilReady, onDone) {
         var t0 = nowMs();
         if (hideUntilReady && cardEl.style) {
             cardEl.style.visibility = 'hidden';
         }
+        clearSlotJax(cardEl);
         cardEl.innerHTML = preprocessCardHtml(rawHtml);
 
         ensureMathJaxLoaded(function () {
@@ -676,6 +724,10 @@
 
     // 11. Background Prefetch Helper
     function cancelBackgroundWork() {
+        if (pendingBackTimer) {
+            clearTimeout(pendingBackTimer);
+            pendingBackTimer = null;
+        }
         if (pendingPrefetchTimer) {
             clearTimeout(pendingPrefetchTimer);
             pendingPrefetchTimer = null;
@@ -692,8 +744,8 @@
             prefetchedCardCss = '';
             prefetchedFrontRaw = '';
             prefetchedBackRaw = '';
-            if (bg.frontCard) bg.frontCard.innerHTML = '';
-            if (bg.backCard) bg.backCard.innerHTML = '';
+            clearSlotJax(bg.frontCard);
+            clearSlotJax(bg.backCard);
             return;
         }
 
@@ -806,7 +858,8 @@
                         schedulePrefetch(next, myGen);
                     });
                 };
-                setTimeout(function () {
+                pendingBackTimer = setTimeout(function () {
+                    pendingBackTimer = null;
                     flushPendingBack();
                 }, 15);
             });
@@ -891,13 +944,34 @@
             prefetchedCardId = 0;
             activeFrontRaw = '';
             activeBackRaw = '';
+            prefetchedFrontRaw = '';
+            prefetchedBackRaw = '';
             isFlipped = false;
+            clearAllSlots();
             var subEl = document.getElementById('finished-sub');
             if (subEl && subtitle) {
                 subEl.textContent = subtitle;
             }
             setVisibleSlot(slotFinished);
             notifyHost('PAGE_STATE', { page: 1, total: 1 });
+        },
+
+        resetForExit: function () {
+            renderGen++;
+            cancelBackgroundWork();
+            pendingBackRender = null;
+            activeCardId = 0;
+            prefetchedCardId = 0;
+            activeCardCss = '';
+            prefetchedCardCss = '';
+            activeFrontRaw = '';
+            activeBackRaw = '';
+            prefetchedFrontRaw = '';
+            prefetchedBackRaw = '';
+            isFlipped = false;
+            currentPageIndex = 0;
+            clearAllSlots();
+            setVisibleSlot(null);
         },
 
         getState: function () {

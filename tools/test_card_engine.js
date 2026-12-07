@@ -44,6 +44,22 @@ function createMockEnv(userAgent) {
     var timers = [];
     var nextTimerId = 1;
     var visibilitySnapshots = [];
+    var jaxRegistry = {};
+    var jaxRemoveLog = [];
+
+    function createMockJax(slotId) {
+        var entry = {
+            slotId: slotId,
+            removed: false,
+            Remove: function () {
+                this.removed = true;
+                jaxRemoveLog.push(slotId);
+            }
+        };
+        if (!jaxRegistry[slotId]) jaxRegistry[slotId] = [];
+        jaxRegistry[slotId].push(entry);
+        return entry;
+    }
 
     var doc = {
         readyState: 'complete',
@@ -84,8 +100,20 @@ function createMockEnv(userAgent) {
                     if (task && task[2]) {
                         visibilitySnapshots.push(task[2].style.visibility || '');
                         task[2]._mathJaxRendered = true;
+                        if (task[2].id) {
+                            createMockJax(task[2].id);
+                        }
                     }
                     if (typeof cb === 'function') cb();
+                },
+                getAllJax: function (el) {
+                    if (!el || !el.id || !jaxRegistry[el.id]) return [];
+                    var active = [];
+                    var list = jaxRegistry[el.id];
+                    for (var i = 0; i < list.length; i++) {
+                        if (!list[i].removed) active.push(list[i]);
+                    }
+                    return active;
                 }
             }
         },
@@ -110,6 +138,22 @@ function createMockEnv(userAgent) {
         elements: elements,
         titles: titles,
         visibilitySnapshots: visibilitySnapshots,
+        jaxRemoveLog: jaxRemoveLog,
+        getActiveJaxCount: function (slotId) {
+            var list = jaxRegistry[slotId] || [];
+            var n = 0;
+            for (var i = 0; i < list.length; i++) {
+                if (!list[i].removed) n++;
+            }
+            return n;
+        },
+        getPendingTimerCount: function () {
+            var n = 0;
+            for (var i = 0; i < timers.length; i++) {
+                if (!timers[i].cleared) n++;
+            }
+            return n;
+        },
         flushTimers: function () {
             var safety = 0;
             while (timers.length > 0 && safety < 20) {
@@ -333,4 +377,67 @@ vm.runInContext(safeHostScript, env.sandbox);
 assert.strictEqual(env.engine.getState().activeCardId, 401);
 console.log('[PASS] Test 10: Escaped Host->WebView JSON with U+2028/U+2029 and </script> parses & runs cleanly under strict ES5.');
 
-console.log('=== ALL 10 CARD ENGINE UNIT TESTS PASSED ===');
+// Test 11: MathJax single-pass config disables FastPreview, AssistiveMML, and menus in card.html & card.js
+var cardHtmlCode = fs.readFileSync(path.join(repoRoot, 'views', 'card.html'), 'utf8');
+assert.ok(cardHtmlCode.indexOf('showMathMenu: false') !== -1, 'card.html must disable showMathMenu');
+assert.ok(cardHtmlCode.indexOf('showMathMenuMSIE: false') !== -1, 'card.html must disable showMathMenuMSIE');
+assert.ok(cardHtmlCode.indexOf('FastPreview: false') !== -1, 'card.html must disable FastPreview');
+assert.ok(cardHtmlCode.indexOf('assistiveMML: false') !== -1, 'card.html must disable assistiveMML');
+assert.ok(cardHtmlCode.indexOf('"fast-preview": { disabled: true }') !== -1, 'card.html must disable fast-preview extension');
+assert.ok(cardHtmlCode.indexOf('AssistiveMML: { disabled: true }') !== -1, 'card.html must disable AssistiveMML extension');
+assert.ok(cardHtmlCode.indexOf('mathjax/MathJax.js?config=TeX-AMS_HTML') !== -1, 'card.html must keep ?config=TeX-AMS_HTML');
+console.log('[PASS] Test 11: Single-pass MathJax config disables FastPreview, AssistiveMML, and interactive menus.');
+
+// Test 12: jax.Remove() runs before every slot reuse and resetForExit() clears all 4 slots & timers
+var jaxEnv = createMockEnv();
+jaxEnv.engine.renderImmediate({
+    current: { card_id: 501, question_html: '\\(x^2\\)', answer_html: '\\(2x\\)', css: '' },
+    next: { card_id: 502, question_html: '\\(y^2\\)', answer_html: '\\(2y\\)', css: '' }
+});
+jaxEnv.flushTimers();
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-front'), 1);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-back'), 1);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-b-front'), 1);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-b-back'), 1);
+
+// Re-rendering card-a-front must invoke jax.Remove() on the prior ElementJax before replacing innerHTML
+var removedBeforeReuse = jaxEnv.jaxRemoveLog.length;
+jaxEnv.engine.renderImmediate({
+    current: { card_id: 503, question_html: '\\(z^2\\)', answer_html: '\\(2z\\)', css: '' },
+    next: null
+});
+assert.ok(
+    jaxEnv.jaxRemoveLog.length > removedBeforeReuse && jaxEnv.jaxRemoveLog.indexOf('card-a-front') !== -1,
+    'renderImmediate must call jax.Remove() before reusing card-a-front'
+);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-front'), 1, 'exactly one live jax should exist in card-a-front');
+assert.ok(jaxEnv.getPendingTimerCount() > 0, 'back-render timer should be pending before resetForExit');
+
+// resetForExit() must cancel pending timers, call jax.Remove() on all 4 slots, and clear innerHTML
+jaxEnv.engine.resetForExit();
+assert.strictEqual(jaxEnv.getPendingTimerCount(), 0, 'resetForExit must cancel all pending timers');
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-front'), 0);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-back'), 0);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-b-front'), 0);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-b-back'), 0);
+assert.strictEqual(jaxEnv.elements['card-a-front'].innerHTML, '');
+assert.strictEqual(jaxEnv.elements['card-a-back'].innerHTML, '');
+assert.strictEqual(jaxEnv.elements['card-b-front'].innerHTML, '');
+assert.strictEqual(jaxEnv.elements['card-b-back'].innerHTML, '');
+assert.strictEqual(jaxEnv.engine.getState().activeCardId, 0);
+assert.strictEqual(jaxEnv.engine.getState().prefetchedCardId, 0);
+
+// showFinished() must also clear all slots & jax
+jaxEnv.engine.renderImmediate({
+    current: { card_id: 504, question_html: '\\(a\\)', answer_html: '\\(b\\)', css: '' },
+    next: null
+});
+jaxEnv.flushTimers();
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-front'), 1);
+jaxEnv.engine.showFinished('All done');
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-front'), 0);
+assert.strictEqual(jaxEnv.getActiveJaxCount('card-a-back'), 0);
+assert.strictEqual(jaxEnv.elements['card-a-front'].innerHTML, '');
+console.log('[PASS] Test 12: jax.Remove() runs before slot reuse and resetForExit()/showFinished() clear all 4 slots & timers.');
+
+console.log('=== ALL 12 CARD ENGINE UNIT TESTS PASSED ===');

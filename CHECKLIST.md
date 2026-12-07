@@ -11,10 +11,10 @@
 | Stage / Tier | Scope | Tasks | Completed | Status |
 | :--- | :--- | :---: | :---: | :--- |
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 5 | In Progress |
-| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 11 | In Progress |
+| **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 0 | Pending |
 | **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 0 | Pending |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **16** | **16 / 39** |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **17** | **17 / 39** |
 
 ---
 
@@ -142,7 +142,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ffi/webkit.rs`, `src/ui/review_view.rs`, `tools/deploy_to_kindle.py`
   - **Acceptance Criteria**: Binary passes `check_symbols.py` and `check_dt_needed.py` (all symbols in `libwebkitgtk-1.0.so.0`); on-device `lsof`/directory check confirms 0 WebKit cache writes under `/mnt/us/`.
 
-- [ ] **P0-10: Disable MathJax double-pass `FastPreview`/`AssistiveMML`/menus & fix `ElementJax` RSS leak**
+- [x] **P0-10: Disable MathJax double-pass `FastPreview`/`AssistiveMML`/menus & fix `ElementJax` RSS leak**
   - **Scope**: Because `views/mathjax/jax/output/HTML-CSS/` ships no standalone `config.js` (inlined in `config/TeX-AMS_HTML.js`), keep `?config=TeX-AMS_HTML` and explicitly disable `FastPreview`, `AssistiveMML`, `showMathMenu`, `showMathMenuMSIE`, `MathZoom`, `MathEvents`, and `accessibility-menu` via unified `MathJax.Hub.Config` (single HTML-CSS pass, ~50% fewer DOM nodes, zero unreachable event handlers). In `views/card.js`, before overwriting `cardEl.innerHTML` (and on `BackToDecks` / `showFinished`), iterate `MathJax.Hub.getAllJax(cardEl)` and call `jax.Remove()`, and add a `CardEngine.resetForExit()` method that cancels pending timers and clears all 4 slots cleanly.
   - **Targets**: `views/card.html`, `views/card.js`, `src/ui/mod.rs`
   - **Acceptance Criteria**: `tools/test_card_engine.js` verifies `jax.Remove()` is invoked before every slot reuse and `resetForExit()` clears slots; `tools/check_es5.js` passes; on-device 100-card stress test holds Kanki RSS `<= 40 MiB` with `<= 2 MiB` net growth.

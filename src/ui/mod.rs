@@ -595,6 +595,8 @@ fn handle_review_action(action: ReviewAction) {
             let cp_err = with_app(|app| {
                 app.debouncer.record_transition();
                 clear_review_notice_in(app);
+                app.review_view.active_card_id = None;
+                app.review_view.prefetched_card_id = None;
                 unsafe { app.review_view.timer.hide() };
                 let cp_err = match app.anki.wal_checkpoint() {
                     Ok(()) => None,
@@ -615,6 +617,9 @@ fn handle_review_action(action: ReviewAction) {
                 cp_err
             })
             .flatten();
+            run_card_js(
+                "if(window.CardEngine&&window.CardEngine.resetForExit){window.CardEngine.resetForExit();}",
+            );
             if let Some(err) = cp_err {
                 show_deck_banner(&err, Some(5000));
             }
