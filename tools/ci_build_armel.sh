@@ -9,6 +9,14 @@ echo "=========================================================="
 
 cd /workspace
 
+fix_host_ownership() {
+    if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
+        [ -d build ] && chown -R "${HOST_UID}:${HOST_GID}" build || true
+        [ -f Cargo.lock ] && chown "${HOST_UID}:${HOST_GID}" Cargo.lock || true
+    fi
+}
+trap fix_host_ownership EXIT
+
 LOCK_FLAG=""
 if [ -f Cargo.lock ]; then
     LOCK_FLAG="--locked"

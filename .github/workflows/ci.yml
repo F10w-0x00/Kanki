@@ -47,8 +47,11 @@ jobs:
       - name: Execute Rust Unit Tests & Containerized ARMEL Build Pipeline
         run: |
           set -o pipefail
+          mkdir -p build/telemetry
           chmod +x tools/ci_build_armel.sh
           docker run --rm \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
             -v "${{ github.workspace }}:/workspace" \
             kanki-armel-builder \
             /bin/bash /workspace/tools/ci_build_armel.sh 2>&1 | tee build.log
