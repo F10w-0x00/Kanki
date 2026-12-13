@@ -48,7 +48,7 @@ var woffs = fs.readdirSync(woffDir).filter(function (f) { return f.slice(-5) ===
 assert.ok(woffs.length >= 22, 'Expected >= 22 MathJax TeX WOFF fonts, found ' + woffs.length);
 console.log('[PASS] Verified ' + woffs.length + ' MathJax TeX WOFF fonts in views/mathjax/fonts/HTML-CSS/TeX/woff/.');
 
-// 3. Load CardEngine preprocessor and verify all 38 benchmark + 838 real formulas survive preprocessing intact
+// 3. Load CardEngine preprocessor and verify all 38 benchmark + synthetic STEM formulas & card markup survive intact
 var cardJsCode = fs.readFileSync(path.join(repoRoot, 'views', 'card.js'), 'utf8');
 var sandbox = {
     window: {},
@@ -71,8 +71,21 @@ for (var b = 0; b < benchCases.length; b++) {
 }
 console.log('[PASS] All ' + benchCases.length + ' STEM torture benchmark formulas passed preprocessing intact.');
 
+var personalFixturePath = path.join(repoRoot, 'tools', 'fixtures', 'collection_formulas.json');
+assert.strictEqual(
+    fs.existsSync(personalFixturePath),
+    false,
+    'Personal collection_formulas.json must NEVER exist in Kanki'
+);
+
 var synthPath = path.join(repoRoot, 'tools', 'fixtures', 'synthetic_stem_cards.json');
-var synthJson = JSON.parse(fs.readFileSync(synthPath, 'utf8'));
+var synthRaw = fs.readFileSync(synthPath, 'utf8');
+assert.strictEqual(
+    synthRaw.indexOf('"note_id"'),
+    -1,
+    'synthetic_stem_cards.json must contain zero personal note_id entries'
+);
+var synthJson = JSON.parse(synthRaw);
 var synthFormulas = Array.isArray(synthJson) ? synthJson : (synthJson.cases || []);
 assert.ok(synthFormulas.length >= 50, 'Expected >= 50 synthetic STEM formulas');
 for (var u = 0; u < synthFormulas.length; u++) {
@@ -81,5 +94,23 @@ for (var u = 0; u < synthFormulas.length; u++) {
     var outU = pp(wrapped);
     assert.ok(outU.indexOf('___KANKI_MATH_') === -1 && outU.length >= 4, 'Synthetic formula #' + u + ' corrupted during preprocess');
 }
-console.log('[PASS] All ' + synthFormulas.length + ' synthetic STEM formulas passed preprocessing intact (total: ' + (benchCases.length + synthFormulas.length) + ').');
+var cardCases = synthJson.card_markup_cases || [];
+assert.ok(cardCases.length >= 5, 'Expected >= 5 synthetic full-card markup fixtures');
+for (var c = 0; c < cardCases.length; c++) {
+    var frontOut = pp(cardCases[c].front || '');
+    var backOut = pp(cardCases[c].back || '');
+    assert.ok(
+        frontOut.length > 0 && frontOut.indexOf('___KANKI_MATH_') === -1,
+        'Synthetic card front corrupted: ' + cardCases[c].id
+    );
+    assert.ok(
+        backOut.length > 0 && backOut.indexOf('___KANKI_MATH_') === -1,
+        'Synthetic card back corrupted: ' + cardCases[c].id
+    );
+}
+console.log(
+    '[PASS] All ' + synthFormulas.length + ' synthetic STEM formulas and ' + cardCases.length +
+    ' full-card markup fixtures passed preprocessing intact (total formulas: ' +
+    (benchCases.length + synthFormulas.length) + ').'
+);
 console.log('=== ALL MATHJAX BUNDLE & FORMULA GATES PASSED ===');

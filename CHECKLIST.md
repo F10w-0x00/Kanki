@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 2 | In Progress |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **33** | **33 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 3 | In Progress |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **34** | **34 / 39** |
 
 ---
 
@@ -260,7 +260,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `tools/deploy_to_kindle.py`, `tools/download_artifact.py`
   - **Acceptance Criteria**: `deploy_to_kindle.py --target <tmp_dir> --dev` and `--prod` dry-run tests pass on host, emit valid KUAL XML/JSON + LF-only `Kanki.sh` + aligned `config.ini`, never touch an existing `anki_data/` without explicit confirmation/backup check, and leave 0 temp files behind.
 
-- [ ] **P2-7: Expand automated host test suite & replace personal fixtures with synthetic STEM tests**
+- [x] **P2-7: Expand automated host test suite & replace personal fixtures with synthetic STEM tests**
   - **Scope**: Add host Rust unit/integration tests covering `bridge.rs` (`KA:` parsing, token dedup, `U+2028`/`U+2029`/`\0`), `dialog.rs` layout, `resolve_views_dir()`, `config.rs` atomic fsync & INI injection, `rate_card` day-rollover recovery, `Op::SetCurrentDeck` undo isolation, `FullDownload` stale WAL/SHM cleanup, and tap debounce state machine. Replace personal `tools/fixtures/collection_formulas.json` with clean synthetic public STEM/LaTeX/`\ce{}`/cloze/CJK-Ext-B/table fixtures for `tools/test_card_engine.js` and `tools/test_mathjax_bundle.js`.
   - **Targets**: `src/**/*.rs`, `tests/`, `tools/fixtures/synthetic_stem_cards.json`, `tools/test_card_engine.js`, `tools/test_mathjax_bundle.js`
   - **Acceptance Criteria**: Rust host test suite reaches >= 40 passing tests across all pure-Rust modules; JS test suite passes 100% on synthetic fixtures with 0 personal user notes.

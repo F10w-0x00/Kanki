@@ -1,6 +1,7 @@
 //! Pure-Rust Host<->WebView CardEngine JS Bridge
 //! - `KA:<ACTION>:<TOKEN>:<JSON>` title-signal parser with monotonic token dedup
 //! - Zero-copy `Serialize` JS script builders with ES5-safe `js_safe_json` escaping
+use std::ffi::CString;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
@@ -181,6 +182,12 @@ pub fn build_reset_for_exit_script() -> &'static str {
     "if(window.CardEngine&&window.CardEngine.resetForExit){window.CardEngine.resetForExit();}"
 }
 
+/// Validate a Host->WebView JavaScript payload before crossing the C FFI boundary.
+/// Returns a NUL-terminated `CString` on success, or the byte offset of the first interior `\0`.
+pub fn validate_script_for_c_ffi(script: &str) -> Result<CString, usize> {
+    CString::new(script).map_err(|e| e.nul_position())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +291,95 @@ mod tests {
         assert!(build_page_scroll_script(1).contains("pageScroll(1)"));
         assert!(build_page_scroll_script(-1).contains("pageScroll(-1)"));
         assert!(build_reset_for_exit_script().contains("resetForExit()"));
+    }
+
+    #[test]
+    fn parse_card_title_signal_rejects_malformed_json_unknown_action_and_bad_token() {
+        let last = AtomicU64::new(0);
+
+        // Non-numeric token is rejected without mutating last_token
+        assert_eq!(
+            parse_card_title_signal("KA:PAGE_STATE:abc:{\"page\":1,\"total\":2}", &last),
+            None
+        );
+        assert_eq!(last.load(Ordering::SeqCst), 0);
+
+        // Unknown action is rejected
+        assert_eq!(parse_card_title_signal("KA:UNKNOWN:10:{}", &last), None);
+        assert_eq!(last.load(Ordering::SeqCst), 10);
+
+        // Malformed JSON payloads are rejected cleanly for all JSON event kinds
+        assert_eq!(
+            parse_card_title_signal("KA:PAGE_STATE:11:{not_json", &last),
+            None
+        );
+        assert_eq!(
+            parse_card_title_signal("KA:RENDER_DONE:12:[broken", &last),
+            None
+        );
+        assert_eq!(
+            parse_card_title_signal("KA:FLIP_DONE:13:{\"card_id\":", &last),
+            None
+        );
+
+        // Missing JSON fields fall back safely to defaults
+        assert_eq!(
+            parse_card_title_signal("KA:PAGE_STATE:14:{}", &last),
+            Some(CardBridgeEvent::PageState { page: 1, total: 1 })
+        );
+        assert_eq!(
+            parse_card_title_signal("KA:RENDER_DONE:15:{}", &last),
+            Some(CardBridgeEvent::RenderDone {
+                card_id: 0,
+                mode: "-".to_string(),
+                ms: -1,
+                page: 1,
+                total: 1,
+            })
+        );
+        // Repeated token 15 must be dropped while token 16 succeeds
+        assert_eq!(parse_card_title_signal("KA:FLIP_DONE:15:{}", &last), None);
+        assert_eq!(
+            parse_card_title_signal("KA:FLIP_DONE:16:{}", &last),
+            Some(CardBridgeEvent::FlipDone {
+                card_id: 0,
+                mode: "-".to_string(),
+                ms: -1,
+                page: 1,
+                total: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn validate_script_for_c_ffi_rejects_interior_nul_and_builders_emit_valid_c_strings() {
+        assert_eq!(validate_script_for_c_ffi("alert(\0)"), Err(6));
+        assert!(validate_script_for_c_ffi(build_flip_to_answer_script()).is_ok());
+        assert!(validate_script_for_c_ffi(build_reset_for_exit_script()).is_ok());
+
+        let hostile_card = CardContent {
+            card_id: 88,
+            question_html: "Q\0\u{2028}</script>".to_string(),
+            answer_html: "A\0\u{2029}</script>".to_string(),
+            css: ".x{content:\"\0\u{2028}\";}".to_string(),
+            intervals: ["1m\0".into(), "10m".into(), "1d".into(), "4d".into()],
+        };
+
+        for script in [
+            build_render_immediate_script(&hostile_card, Some(&hostile_card)),
+            build_swap_prefetched_script(88, Some(&hostile_card)),
+            build_set_config_script(42, UiLang::En, "@font-face{}\0\u{2028}</script>"),
+            build_show_finished_script("Done\0\u{2029}</script>", "Fallback"),
+        ] {
+            assert!(
+                validate_script_for_c_ffi(&script).is_ok(),
+                "builder output must be interior-NUL-free: {}",
+                script
+            );
+            assert!(!script.contains('\0'));
+            assert!(!script.contains('\u{2028}'));
+            assert!(!script.contains('\u{2029}'));
+            assert!(!script.contains("</"));
+        }
     }
 }

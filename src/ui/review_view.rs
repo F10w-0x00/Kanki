@@ -663,15 +663,14 @@ impl ReviewView {
 }
 
 pub unsafe fn exec_card_script(webview: *mut GtkWidget, script: &str) {
-    match CString::new(script) {
+    match crate::bridge::validate_script_for_c_ffi(script) {
         Ok(c_script) => webkit_web_view_execute_script(webview, c_script.as_ptr()),
-        Err(e) => {
+        Err(nul_pos) => {
             crate::klog_error!(
                 "CARD",
-                "Dropping JS script containing interior NUL byte at offset {} (len={}): {}",
-                e.nul_position(),
-                script.len(),
-                e
+                "Dropping JS script containing interior NUL byte at offset {} (len={})",
+                nul_pos,
+                script.len()
             );
         }
     }

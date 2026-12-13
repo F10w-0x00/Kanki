@@ -251,5 +251,37 @@
       "topic": "srs_fsrs",
       "expr": "R(t, S) = \\left(1 + \\frac{t}{9S}\\right)^{-1},\\quad I(r, S) = 9S\\left(\\frac{1}{r} - 1\\right)"
     }
+  ],
+  "card_markup_cases": [
+    {
+      "id": "card_cloze_latex",
+      "topic": "cloze_latex",
+      "front": "Fundamental Theorem of Calculus: <span class=\"cloze\">[...]</span> for continuous \\(f'\\).",
+      "back": "Fundamental Theorem of Calculus: <span class=\"cloze\">\\(\\int_a^b f'(x)\\,dx = f(b) - f(a)\\)</span> for continuous \\(f'\\)."
+    },
+    {
+      "id": "card_chem_currency",
+      "topic": "chemistry_currency",
+      "front": "Combustion of hydrogen: \\ce{2H2(g) + O2(g) -> 2H2O(l)}. Lab kit costs $25.50 to $40.00.",
+      "back": "Exothermic: \\(\\Delta H^\\circ = -571.6\\,\\text{kJ/mol}\\) (budget $25.50 to $40.00)."
+    },
+    {
+      "id": "card_cjk_ext_b_symbols",
+      "topic": "cjk_ext_b_symbols",
+      "front": "CJK Ext B glyph: \uD840\uDC00 \u2713 \u2717 \u2605 \uD83D\uDE80",
+      "back": "Rare ideograph \uD840\uDC00 survives; status \u2713 / \u2717 / \u2605 maps cleanly."
+    },
+    {
+      "id": "card_wide_table_code",
+      "topic": "table_and_code",
+      "front": "<table><thead><tr><th>Algorithm</th><th>Time</th><th>Space</th></tr></thead><tbody><tr><td>Merge Sort</td><td>\\(O(n \\log n)\\)</td><td>\\(O(n)\\)</td></tr></tbody></table>",
+      "back": "<pre><code>fn binary_search(a: &amp;[i32], x: i32) -&gt; Option&lt;usize&gt; { a.binary_search(&amp;x).ok() }</code></pre>"
+    },
+    {
+      "id": "card_disabled_image",
+      "topic": "disabled_image",
+      "front": "Analyze the RLC circuit: <img src=\"rlc_circuit.png\" alt=\"RLC\"> and find \\(\\omega_0\\).",
+      "back": "Resonant frequency: \\(\\omega_0 = \\frac{1}{\\sqrt{LC}}\\) <img src=\"phasor.png\" alt=\"Phasor\">"
+    }
   ]
 }

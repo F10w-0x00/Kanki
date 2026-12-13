@@ -570,4 +570,52 @@ assert.ok(fitCalls.indexOf('card-b-front') !== -1, 'setConfig must refit prefetc
 assert.ok(fitCalls.indexOf('card-b-back') !== -1, 'setConfig must refit prefetched back');
 console.log('[PASS] Test 15: Prefetch scopes next.css cleanly and font changes refit front, back, and prefetched slots.');
 
-console.log('=== ALL 15 CARD ENGINE UNIT TESTS PASSED ===');
+// Test 16: Synthetic full-card STEM markup fixtures (cloze, \ce + currency, CJK Ext B, table/code, disabled img)
+var synthFixturePath = path.join(repoRoot, 'tools', 'fixtures', 'synthetic_stem_cards.json');
+var synthFixtureRaw = fs.readFileSync(synthFixturePath, 'utf8');
+assert.strictEqual(synthFixtureRaw.indexOf('"note_id"'), -1, 'Fixtures must contain zero personal note_id');
+var synthFixture = JSON.parse(synthFixtureRaw);
+var markupCases = synthFixture.card_markup_cases || [];
+assert.ok(markupCases.length >= 5, 'Expected >= 5 synthetic card_markup_cases');
+
+var fxEnv = createMockEnv();
+var renderedById = {};
+for (var m = 0; m < markupCases.length; m++) {
+    var mc = markupCases[m];
+    fxEnv.engine.renderImmediate({
+        current: { card_id: 800 + m, question_html: mc.front, answer_html: mc.back, css: '' },
+        next: null
+    });
+    fxEnv.flushTimers();
+    fxEnv.engine.flipToAnswer();
+    renderedById[mc.id] = {
+        front: fxEnv.elements['card-a-front'].innerHTML,
+        back: fxEnv.elements['card-a-back'].innerHTML
+    };
+}
+assert.ok(renderedById.card_cloze_latex.front.indexOf('class="cloze"') !== -1);
+assert.ok(renderedById.card_cloze_latex.back.indexOf('\\int_a^b') !== -1);
+assert.ok(renderedById.card_chem_currency.front.indexOf('\\(\\ce{2H2(g) + O2(g) -> 2H2O(l)}\\)') !== -1);
+assert.ok(renderedById.card_chem_currency.front.indexOf('$25.50 to $40.00') !== -1);
+assert.ok(renderedById.card_cjk_ext_b_symbols.front.indexOf('\uD840\uDC00') !== -1);
+assert.ok(renderedById.card_cjk_ext_b_symbols.front.indexOf('[OK] [X] [*]') !== -1);
+assert.strictEqual(renderedById.card_cjk_ext_b_symbols.front.indexOf('\uD83D\uDE80'), -1);
+assert.ok(renderedById.card_wide_table_code.front.indexOf('<table>') !== -1);
+assert.ok(renderedById.card_wide_table_code.back.indexOf('<pre><code>') !== -1);
+assert.ok(renderedById.card_disabled_image.front.indexOf('[Image]') !== -1);
+assert.strictEqual(renderedById.card_disabled_image.front.indexOf('<img'), -1);
+assert.ok(renderedById.card_disabled_image.back.indexOf('[Image]') !== -1);
+assert.strictEqual(renderedById.card_disabled_image.back.indexOf('<img'), -1);
+
+// Verify localized Chinese image placeholder on synthetic disabled-image card
+fxEnv.engine.setConfig({ lang: 'zh' });
+var imgFixture = markupCases.filter(function (x) { return x.id === 'card_disabled_image'; })[0];
+fxEnv.engine.renderImmediate({
+    current: { card_id: 899, question_html: imgFixture.front, answer_html: imgFixture.back, css: '' },
+    next: null
+});
+assert.ok(fxEnv.elements['card-a-front'].innerHTML.indexOf('[\u56fe\u7247]') !== -1);
+assert.strictEqual(fxEnv.elements['card-a-front'].innerHTML.indexOf('<img'), -1);
+console.log('[PASS] Test 16: Synthetic full-card STEM fixtures (cloze, \\ce + $, CJK Ext B, table/code, disabled img) pass.');
+
+console.log('=== ALL 16 CARD ENGINE UNIT TESTS PASSED ===');

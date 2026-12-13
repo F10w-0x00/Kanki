@@ -6,3 +6,6 @@ pub mod i18n;
 pub mod log;
 pub mod logic;
 pub mod posix;
+
+#[cfg(test)]
+mod host_integration_tests;

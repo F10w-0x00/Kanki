@@ -1271,4 +1271,48 @@ mod tests {
         assert!(second.is_none(), "clean saver must not write again");
         assert_eq!(writes, 1);
     }
+
+    #[test]
+    fn choice_dialog_layout_handles_zero_buttons_empty_message_and_many_buttons() {
+        let empty = plan_choice_dialog_layout("Notice", "", 0, 1448.0);
+        assert!(empty.dialog_h <= 1448.0 - CHOICE_DIALOG_MAX_H_MARGIN);
+        assert!(empty.display_message.is_empty());
+        assert!(empty.buttons_top_y <= empty.buttons_bottom_y);
+
+        let twelve = plan_choice_dialog_layout("Actions", &"Line\n".repeat(30), 12, 1448.0);
+        assert!(twelve.dialog_h <= 1448.0 - CHOICE_DIALOG_MAX_H_MARGIN);
+        assert!(twelve.btn_h >= 48.0 && twelve.btn_h <= CHOICE_DIALOG_BTN_H);
+        assert!(twelve.buttons_bottom_y <= twelve.dialog_h);
+        assert!(twelve.buttons_top_y >= CHOICE_DIALOG_PAD_Y);
+
+        let compact = plan_choice_dialog_layout("Title", "Short body", 3, 400.0);
+        assert!(compact.dialog_h <= 320.0);
+        assert!(compact.buttons_bottom_y <= compact.dialog_h);
+    }
+
+    #[test]
+    fn debounced_config_saver_and_tap_debouncer_handle_clear_error_and_rearm() {
+        let mut saver = DebouncedConfigSaver::default();
+        assert_eq!(CONFIG_SAVE_DEBOUNCE_MS, 500);
+        saver.mark_dirty();
+        saver.clear_dirty();
+        assert!(!saver.is_dirty());
+        assert!(saver.flush_with(|| -> Result<(), &str> { Ok(()) }).is_none());
+
+        saver.mark_dirty();
+        let err_res = saver.flush_with(|| -> Result<(), &str> { Err("disk full") });
+        assert_eq!(err_res, Some(Err("disk full")));
+        assert!(!saver.is_dirty(), "dirty flag clears after flush attempt");
+
+        let mut debouncer = TapDebouncer::new(250);
+        let t0 = Instant::now();
+        debouncer.record_transition_at(t0);
+        assert!(!debouncer.allow_at(t0 + Duration::from_millis(249)));
+        assert!(debouncer.allow_at(t0 + Duration::from_millis(250)));
+
+        // Re-arming extends cooldown relative to the latest transition timestamp
+        debouncer.record_transition_at(t0 + Duration::from_millis(260));
+        assert!(!debouncer.allow_at(t0 + Duration::from_millis(400)));
+        assert!(debouncer.allow_at(t0 + Duration::from_millis(510)));
+    }
 }
