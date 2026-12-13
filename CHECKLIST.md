@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 3 | In Progress |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **34** | **34 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 4 | In Progress |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **35** | **35 / 39** |
 
 ---
 
@@ -240,7 +240,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/log.rs`, `src/lib.rs`, `src/anki/{mod,sync}.rs`, `src/config.rs`, `src/ui/*`, `tools/deploy_to_kindle.py`
   - **Acceptance Criteria**: `rg "println!|eprintln!" src/` returns 0 non-test calls outside `src/log.rs`; unit test verifies timestamp format, `512 KiB` size cap, `kanki.log.prev` rotation, and zero email strings in login log output.
 
-- [ ] **P2-3: Harden `Dockerfile.armel` supply chain & `tools/arm_linker_wrapper.sh`**
+- [x] **P2-3: Harden `Dockerfile.armel` supply chain & `tools/arm_linker_wrapper.sh`**
   - **Scope**: Pin `FROM debian:buster-slim@sha256:...` digest in `Dockerfile.armel`, verify SHA-256 checksums for all 4 `webkitgtk` `.deb`s, `protoc-25.1`, and `rustup-init`, remove dead `libarchive*` and `libsqlite3*` packages (and legacy Vala comments in `tools/check_dynsym.py`). Refactor `tools/arm_linker_wrapper.sh` to use `mktemp`, operate only on explicit link inputs / copies (never mutating Cargo's `.rlib` cache in-place or blindly running `find /tmp`), and fail loudly on `objcopy` errors instead of `|| true`.
   - **Targets**: `Dockerfile.armel`, `tools/arm_linker_wrapper.sh`, `tools/check_dynsym.py`
   - **Acceptance Criteria**: Docker build verifies every downloaded file against pinned SHA-256; repeated incremental `cargo build --target arm-unknown-linux-gnueabi` succeeds without corrupting `.rlib`s; `check_dynsym.py` reports 0 exported `sqlite3_*` symbols.

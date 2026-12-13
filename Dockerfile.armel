@@ -1,4 +1,5 @@
-FROM debian:buster-slim
+# Pinned Debian Buster 10.13 slim multi-arch manifest list digest (verified against Docker Hub Registry v2)
+FROM debian:buster-slim@sha256:bb3dc79fddbca7e8903248ab916bb775c96ec61014b3d02b4f06043b604726dc
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -30,13 +31,18 @@ RUN apt-get update && \
         file && \
     rm -rf /var/lib/apt/lists/*
 
-# Install modern static protoc with native proto3 optional support for anki_proto
-RUN curl -fsSL -O https://github.com/protocolbuffers/protobuf/releases/download/v25.1/protoc-25.1-linux-x86_64.zip && \
-    unzip -o protoc-25.1-linux-x86_64.zip -d /usr/local && \
-    rm -f protoc-25.1-linux-x86_64.zip
+# Install modern static protoc with native proto3 optional support for anki_proto (SHA-256 verified)
+ENV PROTOC_VERSION=25.1
+ENV PROTOC_SHA256=ed8fca87a11c888fed329d6a59c34c7d436165f662a2c875246ddb1ac2b6dd50
+RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/protoc.zip \
+        "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip" && \
+    echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c - && \
+    unzip -o /tmp/protoc.zip -d /usr/local && \
+    rm -f /tmp/protoc.zip
 
 # 2. Extract ARMEL development sysroot headers and libraries via dpkg -x
-# (Completely bypasses apt foreign-architecture multiarch dependency conflicts)
+# (Completely bypasses apt foreign-architecture multiarch dependency conflicts;
+# dead libarchive* and libsqlite3* packages removed — Kanki bundles SQLite via rusqlite.)
 RUN dpkg --add-architecture armel && \
     apt-get update && \
     mkdir -p /tmp/armel-sysroot && cd /tmp/armel-sysroot && \
@@ -48,8 +54,6 @@ RUN dpkg --add-architecture armel && \
         libatk1.0-dev:armel libatk1.0-0:armel \
         libgdk-pixbuf2.0-dev:armel libgdk-pixbuf2.0-0:armel \
         libsoup2.4-dev:armel libsoup2.4-1:armel \
-        libarchive-dev:armel libarchive13:armel \
-        libsqlite3-dev:armel libsqlite3-0:armel \
         libfontconfig1-dev:armel libfontconfig1:armel \
         libfreetype6-dev:armel libfreetype6:armel \
         libfribidi-dev:armel libfribidi0:armel \
@@ -91,24 +95,38 @@ RUN dpkg --add-architecture armel && \
         libc6-dev:armel libc6:armel linux-libc-dev:armel \
         x11proto-dev x11proto-core-dev x11proto-input-dev x11proto-kb-dev xtrans-dev && \
     for f in *.deb; do dpkg -x "$f" /; done && \
-    rm -f /usr/lib/arm-linux-gnueabi/libarchive.so* && \
     cd / && rm -rf /tmp/armel-sysroot && \
     rm -rf /var/lib/apt/lists/*
 
-# 3. Extract WebKitGTK 1.0 armel development headers and libraries
+# 3. Extract WebKitGTK 1.0 armel development headers and libraries (HTTPS + SHA-256 verified)
 RUN mkdir -p /tmp/extract && cd /tmp/extract && \
-    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libjavascriptcoregtk-1.0-0_2.4.11-3_armel.deb && \
-    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libjavascriptcoregtk-1.0-dev_2.4.11-3_armel.deb && \
-    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libwebkitgtk-1.0-0_2.4.11-3_armel.deb && \
-    curl -fsSL -O http://archive.debian.org/debian/pool/main/w/webkitgtk/libwebkitgtk-dev_2.4.11-3_armel.deb && \
+    curl --proto '=https' --tlsv1.2 -fsSL -O https://archive.debian.org/debian/pool/main/w/webkitgtk/libjavascriptcoregtk-1.0-0_2.4.11-3_armel.deb && \
+    curl --proto '=https' --tlsv1.2 -fsSL -O https://archive.debian.org/debian/pool/main/w/webkitgtk/libjavascriptcoregtk-1.0-dev_2.4.11-3_armel.deb && \
+    curl --proto '=https' --tlsv1.2 -fsSL -O https://archive.debian.org/debian/pool/main/w/webkitgtk/libwebkitgtk-1.0-0_2.4.11-3_armel.deb && \
+    curl --proto '=https' --tlsv1.2 -fsSL -O https://archive.debian.org/debian/pool/main/w/webkitgtk/libwebkitgtk-dev_2.4.11-3_armel.deb && \
+    printf '%s\n' \
+        '4e08c2a0c310ef98c52c11b2302f6dfbdf3c681c39b1c301cc81f43ef052c706  libjavascriptcoregtk-1.0-0_2.4.11-3_armel.deb' \
+        '6640708f92e46d4b98baa94e1e4f76d45973d68e89906eeaa5af00862e1d92f2  libjavascriptcoregtk-1.0-dev_2.4.11-3_armel.deb' \
+        '4f7832ad6c685e4ba77929ead08846b9cf10350a0820816632d066f1a533b154  libwebkitgtk-1.0-0_2.4.11-3_armel.deb' \
+        '38b26b51105f9e7d9cfcae29ab0c70a68fa30c0c8d0e481c509369a76d1dce26  libwebkitgtk-dev_2.4.11-3_armel.deb' \
+        | sha256sum -c - && \
     dpkg -x libjavascriptcoregtk-1.0-0_2.4.11-3_armel.deb / && \
     dpkg -x libjavascriptcoregtk-1.0-dev_2.4.11-3_armel.deb / && \
     dpkg -x libwebkitgtk-1.0-0_2.4.11-3_armel.deb / && \
     dpkg -x libwebkitgtk-dev_2.4.11-3_armel.deb / && \
     cd / && rm -rf /tmp/extract
 
-# 4. Install Rust & armel target (pinned to 1.89.0 matching anki/rust-toolchain.toml)
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.89.0 --profile minimal
+# 4. Install Rust & armel target via SHA-256 verified versioned rustup-init
+# (Toolchain 1.89.0 matches anki/rust-toolchain.toml; includes rustfmt & clippy for CI gates)
+ENV RUSTUP_VERSION=1.29.3
+ENV RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ENV RUST_TOOLCHAIN=1.89.0
+RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" && \
+    echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - && \
+    chmod +x /tmp/rustup-init && \
+    /tmp/rustup-init -y --no-modify-path --default-toolchain "${RUST_TOOLCHAIN}" --profile minimal --component rustfmt,clippy && \
+    rm -f /tmp/rustup-init
 ENV PATH="/root/.cargo/bin:${PATH}"
 RUN rustup target add arm-unknown-linux-gnueabi
 
