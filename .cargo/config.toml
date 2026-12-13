@@ -1,2 +1,5 @@
 [target.arm-unknown-linux-gnueabi]
 linker = "tools/arm_linker_wrapper.sh"
+
+[target.armv7-unknown-linux-gnueabi]
+linker = "tools/arm_linker_wrapper.sh"

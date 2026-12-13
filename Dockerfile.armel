@@ -128,7 +128,7 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
     /tmp/rustup-init -y --no-modify-path --default-toolchain "${RUST_TOOLCHAIN}" --profile minimal --component rustfmt,clippy && \
     rm -f /tmp/rustup-init
 ENV PATH="/root/.cargo/bin:${PATH}"
-RUN rustup target add arm-unknown-linux-gnueabi
+RUN rustup target add arm-unknown-linux-gnueabi armv7-unknown-linux-gnueabi
 
 WORKDIR /workspace
 CMD ["/bin/bash", "/workspace/tools/ci_build_armel.sh"]
