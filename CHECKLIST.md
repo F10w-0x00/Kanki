@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 6 | In Progress |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **37** | **37 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 7 | In Progress |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **38** | **38 / 39** |
 
 ---
 
@@ -255,7 +255,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `.github/workflows/ci.yml`, `tools/package_release.py`, `packaging/kual/{config.xml,menu.json}`, `packaging/kmc/Kanki.sh`
   - **Acceptance Criteria**: CI runs green end-to-end with caching (`< 4 min` warm), fails on CRLF/clippy/ES5/GLIBC regressions, and uploads a verified `kanki-armel-*.zip` archive containing valid XML/JSON KUAL manifests and LF-only KMC scriptlet.
 
-- [ ] **P2-6: Build cross-platform safe `tools/deploy_to_kindle.py` & fix `tools/download_artifact.py`**
+- [x] **P2-6: Build cross-platform safe `tools/deploy_to_kindle.py` & fix `tools/download_artifact.py`**
   - **Scope**: Rewrite `tools/deploy_to_kindle.py` to support Windows/macOS/Linux mount auto-detection plus `--target`, `--prod` (default: `extensions/kanki` + `/mnt/us/anki_data`), and `--dev` (`extensions/kanki-dev` + `/mnt/us/anki_data_test`) flags. Deploy both KUAL (`config.xml`, `menu.json`, `kanki.sh`) and non-self-writing KMC (`documents/Kanki.sh`, zero `sed -i` flash write on launch). Align `DEFAULT_CONFIG_INI` with `config.rs`, preserve existing `config.ini` and `user_fonts/`, and enforce mandatory pre-deploy backup verification for `D:\` collections. Fix `tools/download_artifact.py` to use `tempfile` with guaranteed cleanup on error.
   - **Targets**: `tools/deploy_to_kindle.py`, `tools/download_artifact.py`
   - **Acceptance Criteria**: `deploy_to_kindle.py --target <tmp_dir> --dev` and `--prod` dry-run tests pass on host, emit valid KUAL XML/JSON + LF-only `Kanki.sh` + aligned `config.ini`, never touch an existing `anki_data/` without explicit confirmation/backup check, and leave 0 temp files behind.
