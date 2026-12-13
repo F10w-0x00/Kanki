@@ -8,6 +8,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      run_armv7_benchmark:
+        description: "Run optional 3-candidate ARMv7 softfp & rslib benchmark (P2-4)"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -121,6 +127,7 @@ jobs:
 
   benchmark-armv7:
     name: Benchmark ARMv7 Softfp & rslib Telemetry (P2-4)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_armv7_benchmark == true
     runs-on: ubuntu-24.04
 
     steps:

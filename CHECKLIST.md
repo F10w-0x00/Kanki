@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 5 | In Progress |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **36** | **36 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 6 | In Progress |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **37** | **37 / 39** |
 
 ---
 
@@ -245,7 +245,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `Dockerfile.armel`, `tools/arm_linker_wrapper.sh`, `tools/check_dynsym.py`
   - **Acceptance Criteria**: Docker build verifies every downloaded file against pinned SHA-256; repeated incremental `cargo build --target arm-unknown-linux-gnueabi` succeeds without corrupting `.rlib`s; `check_dynsym.py` reports 0 exported `sqlite3_*` symbols.
 
-- [ ] **P2-4: Evaluate `armv7-unknown-linux-gnueabi` softfp & `rslib` dependency pruning**
+- [x] **P2-4: Evaluate `armv7-unknown-linux-gnueabi` softfp & `rslib` dependency pruning**
   - **Scope**: Benchmark compiling `Kanki` with `armv7-unknown-linux-gnueabi` (verifying `EF_ARM_ABI_FLOAT_SOFT`, `/lib/ld-linux.so.3`, `GLIBC <= 2.18`) to unlock hardware Cortex-A9 VFPv3-D16 for Rust code. Evaluate clean minimal feature gating / Cargo patch to strip unused `burn-train`/`axum`/`zstdmt` codepaths from `anki/rslib` (without diverging from upstream scheduling/sync correctness) to cut binary size and RSS text footprint.
   - **Targets**: `.cargo/config.toml`, `Dockerfile.armel`, `tools/ci_build_armel.sh`, `Cargo.toml`
   - **Acceptance Criteria**: Documented benchmark comparing ELF size, `readelf -A/-V/-d`, and cold-start/FSRS latency; any adopted change passes all 4 mechanical ELF gates with `EF_ARM_ABI_FLOAT_SOFT` and `GLIBC <= 2.18`.
