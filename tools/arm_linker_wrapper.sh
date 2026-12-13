@@ -124,6 +124,16 @@ redefine_archive() {
     )
 }
 
+has_sqlite3_syms() {
+    local obj="$1"
+    # Note: `nm` exits non-zero on .rlib archives containing non-ELF `lib.rmeta`,
+    # and early `exit` in awk would trigger SIGPIPE under `set -o pipefail`.
+    # Capture stdout cleanly first and scan every line without early pipe close.
+    local syms
+    syms="$(arm-linux-gnueabi-nm "$obj" 2>/dev/null || true)"
+    printf '%s\n' "$syms" | awk '$NF ~ /^sqlite3_/ { found=1 } END { exit !found }'
+}
+
 if [ -s "$SYMS_FILE" ]; then
     sort -u "$SYMS_FILE" -o "$SYMS_FILE"
     COUNT="$(wc -l < "$SYMS_FILE")"
@@ -132,7 +142,7 @@ if [ -s "$SYMS_FILE" ]; then
     idx=0
     for obj in "${OBJECTS[@]}"; do
         # Only copy & rewrite inputs that define or reference any sqlite3_* symbol
-        if arm-linux-gnueabi-nm "$obj" 2>/dev/null | awk '$NF ~ /^sqlite3_/ { found=1; exit } END { exit !found }'; then
+        if has_sqlite3_syms "$obj"; then
             idx=$((idx + 1))
             base="$(basename "$obj")"
             dest="$INPUTS_DIR/${idx}_${base}"
