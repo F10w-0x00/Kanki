@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 7 | In Progress |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **38** | **38 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 8 | Complete |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **39** | **39 / 39** |
 
 ---
 
@@ -265,7 +265,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/**/*.rs`, `tests/`, `tools/fixtures/synthetic_stem_cards.json`, `tools/test_card_engine.js`, `tools/test_mathjax_bundle.js`
   - **Acceptance Criteria**: Rust host test suite reaches >= 40 passing tests across all pure-Rust modules; JS test suite passes 100% on synthetic fixtures with 0 personal user notes.
 
-- [ ] **P2-8: Author `Kanki` `README.md`, `CONSTRAINTS.md` & live KPW3 migration/rollback runbook**
+- [x] **P2-8: Author `Kanki` `README.md`, `CONSTRAINTS.md` & live KPW3 migration/rollback runbook**
   - **Scope**: Write clean, accurate `README.md` (EN + ZH sections), updated `CONSTRAINTS.md` (reflecting IBM Plex + private `user_fonts/` override, images disabled, `<= 30–40 MiB` co-resident RSS budget, and all 4 mechanical gates), and `docs/MIGRATION_RUNBOOK.md` detailing: (1) full local backup of `D:\anki_data` and `D:\anki_data_test` prior to any device write, (2) safely checkpointing the stranded Nov 30 `D:\anki_data_test\collection.anki2-wal` (`45,352 B` / 11 frames) before migrating, (3) deploying `kanki-dev` first for 100-card RSS + cover-sleep WAL verification before switching to `kanki` prod, and (4) optional user-confirmed cleanup of ~824 MiB legacy `ranki` artifacts on `D:\`.
   - **Targets**: `README.md`, `CONSTRAINTS.md`, `docs/MIGRATION_RUNBOOK.md`
   - **Acceptance Criteria**: All links/commands in docs match actual `Kanki` paths and pass LF-only check; live KPW3 verification checklist covers RSS <= 40 MiB, 0-byte WAL post-cover-sleep, 0 segfaults, and full rollback steps.
