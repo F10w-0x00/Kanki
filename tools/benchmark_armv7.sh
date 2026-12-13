@@ -45,11 +45,11 @@ log " Toolchain: $(rustc --version) | $(arm-linux-gnueabi-gcc --version | head -
 log "======================================================================"
 
 log ""
-log "## 1. Host Release-Profile Unit & FSRS/SRS Timing"
+log "## 1. Host Unit & FSRS/SRS Test Timing"
 t0=$(date +%s%3N)
-cargo test --lib --release --locked 2>&1 | tee -a "$REPORT"
+cargo test --lib --locked 2>&1 | tail -n 30 | tee -a "$REPORT"
 t1=$(date +%s%3N)
-log "Host release test suite elapsed: $((t1 - t0)) ms"
+log "Host test suite (compile + run) elapsed: $((t1 - t0)) ms"
 
 log ""
 log "## 2. Dependency Graph & anki/rslib Pruning Audit"

@@ -4,7 +4,7 @@ use std::ptr;
 use std::sync::atomic::AtomicU64;
 
 use crate::anki::AdvanceResult;
-use crate::ffi::cairo::cairo_destroy;
+use crate::ffi::cairo::{cairo_destroy, gdk_cairo_create};
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
 use crate::logic::{
