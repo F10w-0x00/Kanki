@@ -145,7 +145,10 @@ pub fn run_application() {
     let card_uri = path_to_file_uri(&views_dir.join("card.html"));
 
     unsafe {
-        if std::env::var("DISPLAY").map(|v| v.is_empty()).unwrap_or(true) {
+        if std::env::var("DISPLAY")
+            .map(|v| v.is_empty())
+            .unwrap_or(true)
+        {
             std::env::set_var("DISPLAY", ":0");
         }
 
@@ -324,7 +327,10 @@ pub fn run_application() {
 
         // Clean cold-start GC16 flash after Xorg settles initial Deck Browser (avoids EPDC collision)
         schedule_clean_refresh(450);
-        crate::klog_info!("HOST", "Native GTK2/Cairo window shown. Entering gtk_main()...");
+        crate::klog_info!(
+            "HOST",
+            "Native GTK2/Cairo window shown. Entering gtk_main()..."
+        );
         gtk_main();
         lifecycle::shutdown_cleanly();
         crate::klog_info!("HOST", "Cleanly exited gtk_main().");
@@ -622,7 +628,10 @@ pub(super) fn apply_advance_result(res: AdvanceResult) {
     if let Some((notebook, script, defer_switch)) = post {
         // Release APP RefCell borrow BEFORE switching notebook pages to avoid re-entrant borrow conflicts.
         if defer_switch {
-            crate::klog_debug!("EINK", "Deferring PAGE_REVIEW switch until RENDER_DONE completes.");
+            crate::klog_debug!(
+                "EINK",
+                "Deferring PAGE_REVIEW switch until RENDER_DONE completes."
+            );
             run_card_js(&script);
         } else {
             unsafe { gtk_notebook_set_current_page(notebook, PAGE_REVIEW) };
@@ -637,7 +646,8 @@ pub(super) fn open_settings_page(return_page: i32, custom_status: Option<&str>) 
         app.pending_review_page_switch = false;
         app.settings_return_page = return_page;
         unsafe {
-            app.settings_view.sync_from_config(&app.config, custom_status);
+            app.settings_view
+                .sync_from_config(&app.config, custom_status);
         }
         (app.window, app.notebook)
     });

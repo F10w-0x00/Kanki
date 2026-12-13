@@ -47,10 +47,8 @@ pub struct FontOverridePaths {
 }
 
 /// Stock Kindle OS CJK font directories checked as fallback when no private CJK font is configured.
-pub const STOCK_KINDLE_CJK_DIRS: &[&str] = &[
-    "/var/local/font/mnt/zh-Hans_font",
-    "/usr/java/lib/fonts",
-];
+pub const STOCK_KINDLE_CJK_DIRS: &[&str] =
+    &["/var/local/font/mnt/zh-Hans_font", "/usr/java/lib/fonts"];
 
 impl AppConfig {
     pub fn default_at(path: PathBuf) -> Self {
@@ -99,7 +97,11 @@ impl AppConfig {
                 config.sync_endpoint_cache
             );
         } else {
-            crate::klog_info!("CONFIG", "Config {:?} not found; using safe defaults.", path);
+            crate::klog_info!(
+                "CONFIG",
+                "Config {:?} not found; using safe defaults.",
+                path
+            );
         }
         config
     }
@@ -237,7 +239,10 @@ impl AppConfig {
         {
             let mut file = fs::File::create(&tmp_path)
                 .map_err(|e| format!("Failed to create temp config {:?}: {}", tmp_path, e))?;
-            if let Err(e) = file.write_all(content.as_bytes()).and_then(|()| file.sync_all()) {
+            if let Err(e) = file
+                .write_all(content.as_bytes())
+                .and_then(|()| file.sync_all())
+            {
                 drop(file);
                 let _ = fs::remove_file(&tmp_path);
                 return Err(format!(
@@ -618,7 +623,9 @@ pub fn resolve_font_overrides(install_dir: &Path, cfg: &AppConfig) -> FontOverri
                 set_slot_preferring_ttf(&mut out.sans_italic, path);
             } else if stem.contains("bold") {
                 set_slot_preferring_ttf(&mut out.sans_bold, path);
-            } else if out.sans_regular.is_none() || stem.contains("sans") || stem.contains("regular")
+            } else if out.sans_regular.is_none()
+                || stem.contains("sans")
+                || stem.contains("regular")
             {
                 set_slot_preferring_ttf(&mut out.sans_regular, path);
             } else if is_fontconfig_font(&path) {
@@ -757,7 +764,10 @@ mod tests {
         assert_eq!(cfg.refresh_interval_cards, 20);
 
         cfg.parse_ini_str("[General]\nrefresh_interval_cards=0\n");
-        assert_eq!(cfg.refresh_interval_cards, 0, "0 must enable manual-only mode");
+        assert_eq!(
+            cfg.refresh_interval_cards, 0,
+            "0 must enable manual-only mode"
+        );
 
         cfg.parse_ini_str("[General]\nrefresh_interval_cards=15\n");
         assert_eq!(cfg.refresh_interval_cards, 15);
@@ -800,10 +810,7 @@ mod tests {
 
     #[test]
     fn atomic_save_and_reload_roundtrip() {
-        let dir = std::env::temp_dir().join(format!(
-            "kanki_cfg_test_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("kanki_cfg_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("config.ini");
 
@@ -934,10 +941,7 @@ mod tests {
         let font_path = dir.join("cjk_dual.ttf");
 
         let mac_bytes: &[u8] = &[0xCB, 0xCE, 0xCC, 0xE5];
-        let win_bytes: Vec<u8> = "宋体"
-            .encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .collect();
+        let win_bytes: Vec<u8> = "宋体".encode_utf16().flat_map(u16::to_be_bytes).collect();
 
         let str_off: u16 = 6 + 2 * 12;
         let mut name_tbl = Vec::new();
@@ -1040,9 +1044,19 @@ mod tests {
         let ini = cfg.serialize_ini();
         // Every non-empty line must be either [General] or one of the 11 legitimate keys
         let lines: Vec<&str> = ini.lines().collect();
-        assert_eq!(lines.len(), 12, "injected newlines must not create extra INI lines");
-        assert!(!ini.contains('\r'), "CR characters must be stripped from INI");
-        assert!(!ini.contains('\0'), "NUL characters must be stripped from INI");
+        assert_eq!(
+            lines.len(),
+            12,
+            "injected newlines must not create extra INI lines"
+        );
+        assert!(
+            !ini.contains('\r'),
+            "CR characters must be stripped from INI"
+        );
+        assert!(
+            !ini.contains('\0'),
+            "NUL characters must be stripped from INI"
+        );
         assert_eq!(lines[0], "[General]");
         assert_eq!(lines[1], "collection_dir=/mnt/us/anki_data[Evil]");
         assert!(
@@ -1106,9 +1120,15 @@ mod tests {
         let dir_target = root.join("config.ini");
         fs::create_dir_all(&dir_target).unwrap();
         let cfg = AppConfig::default_at(dir_target.clone());
-        assert!(cfg.save().is_err(), "save must return Err when rename fails");
+        assert!(
+            cfg.save().is_err(),
+            "save must return Err when rename fails"
+        );
         let tmp_path = root.join("config.ini.tmp");
-        assert!(!tmp_path.exists(), "temp config file must be removed on failure");
+        assert!(
+            !tmp_path.exists(),
+            "temp config file must be removed on failure"
+        );
 
         // 2. On Unix, a read-only parent directory must return Err without truncating existing config.ini
         #[cfg(unix)]

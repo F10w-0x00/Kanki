@@ -58,10 +58,7 @@ where
             "com.lab126.powerd",
             "goingToScreenSaver,suspending,outOfScreenSaver",
         ),
-        (
-            "com.lab126.volumd",
-            "userstoreUnmounting,userstoreMounted",
-        ),
+        ("com.lab126.volumd", "userstoreUnmounting,userstoreMounted"),
     ];
 
     for (source, events) in specs {
@@ -111,7 +108,11 @@ pub fn open_keyboard() {
     }
     KEYBOARD_OPEN.store(true, Ordering::SeqCst);
     let arg = format_kindle_keyboard_open_arg(APP_ID);
-    crate::klog_info!("EINK", "Opening Kindle virtual keyboard via LIPC ({})...", arg);
+    crate::klog_info!(
+        "EINK",
+        "Opening Kindle virtual keyboard via LIPC ({})...",
+        arg
+    );
     if let Err(e) = spawn_detached_quiet(
         "/usr/bin/lipc-set-prop",
         &["-s", "com.lab126.keyboard", "open", &arg],
@@ -140,14 +141,7 @@ pub fn close_keyboard() {
 /// Trigger a targeted hardware EPDC waveform refresh for rectangle `(x, y, w, h)`
 /// via direct `/dev/fb0` `MXCFB_SEND_UPDATE` (`DU` / `GL16` / `GC16`, partial or full).
 /// Passing `w == 0 || h == 0` targets the full framebuffer. Returns `true` on success.
-pub fn trigger_region_refresh(
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-    waveform: u32,
-    full: bool,
-) -> bool {
+pub fn trigger_region_refresh(x: u32, y: u32, w: u32, h: u32, waveform: u32, full: bool) -> bool {
     let mode = if full {
         UPDATE_MODE_FULL
     } else {
@@ -170,7 +164,10 @@ pub fn trigger_full_refresh() {
         );
     }
     if Path::new("/usr/sbin/eips").exists() {
-        crate::klog_info!("EINK", "Triggering hardware GC16 full refresh via eips -f...");
+        crate::klog_info!(
+            "EINK",
+            "Triggering hardware GC16 full refresh via eips -f..."
+        );
         if let Err(e) = spawn_detached_quiet("/usr/sbin/eips", &["-f", ""]) {
             crate::klog_warn!("EINK", "eips -f spawn failed: {}", e);
         }

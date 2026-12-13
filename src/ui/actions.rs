@@ -345,13 +345,7 @@ pub(super) fn handle_review_action(action: ReviewAction) {
                 choices.push((lang.btn_cancel(), RESP_CANCEL));
 
                 let choice = unsafe {
-                    run_choice_dialog(
-                        win,
-                        lang,
-                        lang.menu_title(),
-                        lang.menu_subtitle(),
-                        &choices,
-                    )
+                    run_choice_dialog(win, lang, lang.menu_title(), lang.menu_subtitle(), &choices)
                 };
                 match choice {
                     RESP_BURY => match with_app(|app| app.anki.bury_current()) {
@@ -501,7 +495,8 @@ pub(super) unsafe fn handle_settings_action(action: SettingsAction) {
                     }
                 };
                 app.settings_view.clear_password_entry();
-                app.settings_view.set_status_for_config(&app.config, Some(msg));
+                app.settings_view
+                    .set_status_for_config(&app.config, Some(msg));
                 app.window
             });
             if let Some(window) = win {
@@ -510,7 +505,11 @@ pub(super) unsafe fn handle_settings_action(action: SettingsAction) {
         }
         SettingsAction::FontDown => {
             with_app(|app| {
-                let next = app.config.font_size_px.saturating_sub(2).max(MIN_FONT_SIZE_PX);
+                let next = app
+                    .config
+                    .font_size_px
+                    .saturating_sub(2)
+                    .max(MIN_FONT_SIZE_PX);
                 app.config.set_font_size_px(next);
                 app.settings_view.sync_reading_controls(&app.config);
             });

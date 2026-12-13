@@ -142,10 +142,7 @@ pub fn build_swap_prefetched_script(
     )
 }
 
-pub fn build_render_immediate_script(
-    current: &CardContent,
-    next: Option<&CardContent>,
-) -> String {
+pub fn build_render_immediate_script(current: &CardContent, next: Option<&CardContent>) -> String {
     let raw = serde_json::to_string(&RenderImmediatePayload { current, next })
         .unwrap_or_else(|_| "{}".to_string());
     let payload = js_safe_json(&raw);
@@ -243,12 +240,12 @@ mod tests {
         );
 
         let paged = parse_card_title_signal("KA:PAGE_STATE:4:{\"page\":2,\"total\":2}", &last);
-        assert_eq!(paged, Some(CardBridgeEvent::PageState { page: 2, total: 2 }));
-
-        let miss = parse_card_title_signal(
-            "KA:PREFETCH_MISS:5:{\"expected_card_id\":99}",
-            &last,
+        assert_eq!(
+            paged,
+            Some(CardBridgeEvent::PageState { page: 2, total: 2 })
         );
+
+        let miss = parse_card_title_signal("KA:PREFETCH_MISS:5:{\"expected_card_id\":99}", &last);
         assert_eq!(
             miss,
             Some(CardBridgeEvent::PrefetchMiss {

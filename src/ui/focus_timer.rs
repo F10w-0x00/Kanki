@@ -56,10 +56,7 @@ impl FocusTimerWidget {
         self.state.pause();
     }
 
-    pub unsafe fn resume(
-        &mut self,
-        tick_cb: unsafe extern "C" fn(gpointer) -> gboolean,
-    ) {
+    pub unsafe fn resume(&mut self, tick_cb: unsafe extern "C" fn(gpointer) -> gboolean) {
         if self.state.resume() {
             self.stop_source();
             self.timeout_id = Some(g_timeout_add(1000, tick_cb, ptr::null_mut()));

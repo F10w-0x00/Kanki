@@ -125,7 +125,8 @@ pub fn spawn_detached_quiet(program: &str, args: &[&str]) -> std::io::Result<()>
         .spawn()?;
     if let Ok(mut children) = reaper_queue().lock() {
         if children.len() >= 32 {
-            children.remove(0);
+            let mut oldest = children.remove(0);
+            let _ = oldest.wait();
         }
         children.push(child);
     }
@@ -207,7 +208,8 @@ mod tests {
         assert_eq!(drain_signal_pipe(fd), 0);
 
         // Simulate clean signal shutdown: verified WAL checkpoint + close.
-        svc.wal_checkpoint().expect("WAL checkpoint on signal must succeed");
+        svc.wal_checkpoint()
+            .expect("WAL checkpoint on signal must succeed");
         svc.close_collection();
         assert!(!svc.is_open());
 
@@ -216,7 +218,10 @@ mod tests {
         let wal_len = std::fs::metadata(PathBuf::from(wal_os))
             .map(|m| m.len())
             .unwrap_or(0);
-        assert_eq!(wal_len, 0, "WAL must be 0 bytes after signal-driven shutdown");
+        assert_eq!(
+            wal_len, 0,
+            "WAL must be 0 bytes after signal-driven shutdown"
+        );
 
         close_signal_pipe();
         let _ = std::fs::remove_dir_all(&dir);

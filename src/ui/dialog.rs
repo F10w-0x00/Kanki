@@ -14,8 +14,8 @@ use crate::logic::{
 };
 use crate::ui::eink;
 use crate::ui::theme::{
-    clip_expose_area, draw_hline, draw_pill_button, draw_text_wrapped, fill_white,
-    queue_draw_rect, Rect, SCREEN_H,
+    clip_expose_area, draw_hline, draw_pill_button, draw_text_wrapped, fill_white, queue_draw_rect,
+    Rect, SCREEN_H,
 };
 
 pub const RESP_CANCEL: i32 = 0;
@@ -59,8 +59,7 @@ pub unsafe fn is_valid_press_event(event: *mut GdkEventButton) -> bool {
     if event.is_null() {
         return false;
     }
-    (*event).type_ == GDK_BUTTON_PRESS
-        && is_primary_button_press((*event).type_, (*event).button)
+    (*event).type_ == GDK_BUTTON_PRESS && is_primary_button_press((*event).type_, (*event).button)
 }
 
 pub unsafe fn is_valid_release_event(event: *mut GdkEventButton) -> bool {
@@ -92,9 +91,9 @@ unsafe extern "C" fn on_choice_expose(
                 cairo_stroke(cr);
 
                 let title_bold = !st.lang.is_cjk();
-                let title_h = draw_text_wrapped(
-                    cr, pad_x, pad_y, inner_w, &st.title, 32.0, title_bold, 0.0,
-                ) as f64;
+                let title_h =
+                    draw_text_wrapped(cr, pad_x, pad_y, inner_w, &st.title, 32.0, title_bold, 0.0)
+                        as f64;
 
                 let btn_count = st.buttons.len();
                 let buttons_total_h = if btn_count == 0 {
@@ -114,7 +113,14 @@ unsafe extern "C" fn on_choice_expose(
                     cairo_rectangle(cr, pad_x, msg_y, inner_w, allowed_msg_h);
                     cairo_clip(cr);
                     let drawn_h = draw_text_wrapped(
-                        cr, pad_x, msg_y, inner_w, &st.message, 25.0, false, 0.18,
+                        cr,
+                        pad_x,
+                        msg_y,
+                        inner_w,
+                        &st.message,
+                        25.0,
+                        false,
+                        0.18,
                     ) as f64;
                     cairo_restore(cr);
                     drawn_h.min(allowed_msg_h)
@@ -201,7 +207,12 @@ unsafe extern "C" fn on_choice_release(
             if let Some(st) = guard.as_mut() {
                 let was = st.pressed_idx.take();
                 if let Some(idx) = was {
-                    if st.button_rects.get(idx).map(|r| r.contains(x, y)).unwrap_or(false) {
+                    if st
+                        .button_rects
+                        .get(idx)
+                        .map(|r| r.contains(x, y))
+                        .unwrap_or(false)
+                    {
                         if let Some((_, resp_id)) = st.buttons.get(idx) {
                             return Some((st.dialog, *resp_id));
                         }
@@ -269,7 +280,11 @@ pub unsafe fn run_choice_dialog(
 
     connect_signal(draw_area, "expose-event", on_choice_expose as usize);
     connect_signal(draw_area, "button-press-event", on_choice_press as usize);
-    connect_signal(draw_area, "button-release-event", on_choice_release as usize);
+    connect_signal(
+        draw_area,
+        "button-release-event",
+        on_choice_release as usize,
+    );
 
     let content = gtk_dialog_get_content_area(dialog);
     gtk_box_pack_start(content, draw_area, TRUE, TRUE, 0);

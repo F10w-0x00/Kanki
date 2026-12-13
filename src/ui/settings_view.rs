@@ -85,14 +85,26 @@ impl SettingsView {
     pub unsafe fn new(
         top_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
         top_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        top_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
+        top_release: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
         bg_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
         entry_focus_in: unsafe extern "C" fn(*mut GtkWidget, gpointer, gpointer) -> gboolean,
         entry_focus_out: unsafe extern "C" fn(*mut GtkWidget, gpointer, gpointer) -> gboolean,
         entry_activate: unsafe extern "C" fn(*mut GtkWidget, gpointer),
-        ctrl_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
+        ctrl_expose: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventExpose,
+            gpointer,
+        ) -> gboolean,
         ctrl_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        ctrl_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
+        ctrl_release: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
     ) -> Self {
         let root = gtk_vbox_new(FALSE, 0);
         let white = GdkColor {
@@ -137,19 +149,35 @@ impl SettingsView {
         gtk_box_pack_start(form, status_label, FALSE, FALSE, 4);
 
         let lbl_user = make_label(lang.lbl_email(), f_label);
-        let entry_user = make_entry(f_entry, true, entry_focus_in, entry_focus_out, entry_activate);
+        let entry_user = make_entry(
+            f_entry,
+            true,
+            entry_focus_in,
+            entry_focus_out,
+            entry_activate,
+        );
         gtk_box_pack_start(form, lbl_user, FALSE, FALSE, 0);
         gtk_box_pack_start(form, entry_user, FALSE, FALSE, 0);
 
         let lbl_pass = make_label(lang.lbl_password(), f_label);
-        let entry_pass =
-            make_entry(f_entry, false, entry_focus_in, entry_focus_out, entry_activate);
+        let entry_pass = make_entry(
+            f_entry,
+            false,
+            entry_focus_in,
+            entry_focus_out,
+            entry_activate,
+        );
         gtk_box_pack_start(form, lbl_pass, FALSE, FALSE, 0);
         gtk_box_pack_start(form, entry_pass, FALSE, FALSE, 0);
 
         let lbl_srv = make_label(lang.lbl_server(), f_label);
-        let entry_server =
-            make_entry(f_entry, true, entry_focus_in, entry_focus_out, entry_activate);
+        let entry_server = make_entry(
+            f_entry,
+            true,
+            entry_focus_in,
+            entry_focus_out,
+            entry_activate,
+        );
         gtk_box_pack_start(form, lbl_srv, FALSE, FALSE, 0);
         gtk_box_pack_start(form, entry_server, FALSE, FALSE, 0);
 
@@ -244,7 +272,14 @@ impl SettingsView {
 
     pub unsafe fn draw_top(&self, cr: *mut cairo_t) {
         fill_white(cr);
-        draw_hline(cr, 0.0, SCREEN_W as f64, (TOP_BAR_H as f64) - 0.75, 1.5, 0.0);
+        draw_hline(
+            cr,
+            0.0,
+            SCREEN_W as f64,
+            (TOP_BAR_H as f64) - 0.75,
+            1.5,
+            0.0,
+        );
         let btn_bold = !self.lang.is_cjk();
         draw_pill_button(
             cr,

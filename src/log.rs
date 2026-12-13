@@ -448,7 +448,10 @@ mod tests {
     #[test]
     fn redact_email_masks_pii_and_login_log_contains_zero_raw_email() {
         assert_eq!(redact_email("alice.smith@example.com"), "a***@example.com");
-        assert_eq!(redact_email("  bob@sub.domain.org\r\n"), "b***@sub.domain.org");
+        assert_eq!(
+            redact_email("  bob@sub.domain.org\r\n"),
+            "b***@sub.domain.org"
+        );
         assert_eq!(redact_email("x@y.io"), "***@y.io");
         assert_eq!(redact_email("student_account"), "s***");
         assert_eq!(redact_email("ab"), "***");

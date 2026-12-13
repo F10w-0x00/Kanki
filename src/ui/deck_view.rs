@@ -5,9 +5,7 @@
 use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::i18n::UiLang;
-use crate::logic::{
-    classify_deck_swipe, compute_deck_row_layout, DeckBrowserState, DeckSwipe,
-};
+use crate::logic::{classify_deck_swipe, compute_deck_row_layout, DeckBrowserState, DeckSwipe};
 use crate::ui::theme::*;
 
 const COL_X: f64 = 56.0;
@@ -79,20 +77,46 @@ pub struct DeckView {
 }
 
 impl DeckView {
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn new(
         top_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
         top_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        top_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        list_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
+        top_release: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
+        list_expose: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventExpose,
+            gpointer,
+        ) -> gboolean,
         list_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        list_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        footer_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
-        footer_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        footer_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
+        list_release: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
+        footer_expose: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventExpose,
+            gpointer,
+        ) -> gboolean,
+        footer_press: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
+        footer_release: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
     ) -> Self {
         let root = gtk_vbox_new(FALSE, 0);
 
-        let top_area = make_interactive_area(SCREEN_W, TOP_BAR_H, top_expose, top_press, top_release);
+        let top_area =
+            make_interactive_area(SCREEN_W, TOP_BAR_H, top_expose, top_press, top_release);
         let list_area = make_interactive_area(
             SCREEN_W,
             SCREEN_H - TOP_BAR_H - DECK_FOOTER_H,
@@ -100,8 +124,13 @@ impl DeckView {
             list_press,
             list_release,
         );
-        let footer_area =
-            make_interactive_area(SCREEN_W, DECK_FOOTER_H, footer_expose, footer_press, footer_release);
+        let footer_area = make_interactive_area(
+            SCREEN_W,
+            DECK_FOOTER_H,
+            footer_expose,
+            footer_press,
+            footer_release,
+        );
 
         gtk_box_pack_start(root, top_area, FALSE, FALSE, 0);
         gtk_box_pack_start(root, list_area, TRUE, TRUE, 0);
@@ -129,19 +158,78 @@ impl DeckView {
 
     pub unsafe fn draw_top(&self, cr: *mut cairo_t, lang: UiLang) {
         fill_white(cr);
-        draw_hline(cr, 0.0, SCREEN_W as f64, (TOP_BAR_H as f64) - 0.75, 1.5, 0.0);
+        draw_hline(
+            cr,
+            0.0,
+            SCREEN_W as f64,
+            (TOP_BAR_H as f64) - 0.75,
+            1.5,
+            0.0,
+        );
 
         // Left: Brand + deduplicated root due count
-        draw_text_left(cr, Rect::new(28.0, 0.0, 124.0, TOP_BAR_H as f64), "Kanki", 32.0, true, 0.0, false);
+        draw_text_left(
+            cr,
+            Rect::new(28.0, 0.0, 124.0, TOP_BAR_H as f64),
+            "Kanki",
+            32.0,
+            true,
+            0.0,
+            false,
+        );
         let sub = lang.deck_due_summary(self.state.total_due);
-        draw_text_left(cr, Rect::new(152.0, 2.0, 384.0, TOP_BAR_H as f64), &sub, 23.0, false, 0.35, true);
+        draw_text_left(
+            cr,
+            Rect::new(152.0, 2.0, 384.0, TOP_BAR_H as f64),
+            &sub,
+            23.0,
+            false,
+            0.35,
+            true,
+        );
 
         // Right: Minimalist tactile action pills (use static Bold for EN, crisp Regular for CJK)
         let primary_bold = !lang.is_cjk();
-        draw_pill_button(cr, BTN_SYNC, lang.btn_sync(), 24.0, primary_bold, 0.0, 0.0, self.top_pressed == TopPress::Sync);
-        draw_pill_button(cr, BTN_SETTINGS, lang.btn_settings(), 24.0, primary_bold, 0.0, 0.0, self.top_pressed == TopPress::Settings);
-        draw_pill_button(cr, BTN_REFRESH, lang.btn_refresh(), 24.0, false, 0.50, 0.10, self.top_pressed == TopPress::Refresh);
-        draw_pill_button(cr, BTN_EXIT, lang.btn_exit(), 24.0, false, 0.50, 0.10, self.top_pressed == TopPress::Exit);
+        draw_pill_button(
+            cr,
+            BTN_SYNC,
+            lang.btn_sync(),
+            24.0,
+            primary_bold,
+            0.0,
+            0.0,
+            self.top_pressed == TopPress::Sync,
+        );
+        draw_pill_button(
+            cr,
+            BTN_SETTINGS,
+            lang.btn_settings(),
+            24.0,
+            primary_bold,
+            0.0,
+            0.0,
+            self.top_pressed == TopPress::Settings,
+        );
+        draw_pill_button(
+            cr,
+            BTN_REFRESH,
+            lang.btn_refresh(),
+            24.0,
+            false,
+            0.50,
+            0.10,
+            self.top_pressed == TopPress::Refresh,
+        );
+        draw_pill_button(
+            cr,
+            BTN_EXIT,
+            lang.btn_exit(),
+            24.0,
+            false,
+            0.50,
+            0.10,
+            self.top_pressed == TopPress::Exit,
+        );
     }
 
     fn top_button_rect(p: TopPress) -> Option<Rect> {

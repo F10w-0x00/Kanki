@@ -54,7 +54,11 @@ pub(super) unsafe extern "C" fn on_clear_review_notice(_data: gpointer) -> gbool
 
 pub(super) unsafe extern "C" fn on_focus_timer_tick(_data: gpointer) -> gboolean {
     let keep = with_app(|app| app.review_view.timer.on_tick()).unwrap_or(false);
-    if keep { TRUE } else { FALSE }
+    if keep {
+        TRUE
+    } else {
+        FALSE
+    }
 }
 
 pub(super) unsafe extern "C" fn on_timer_expose(
@@ -335,7 +339,11 @@ pub(super) unsafe extern "C" fn on_card_press(
         true
     })
     .unwrap_or(false);
-    if intercept { TRUE } else { FALSE }
+    if intercept {
+        TRUE
+    } else {
+        FALSE
+    }
 }
 
 pub(super) unsafe extern "C" fn on_card_motion(
@@ -345,7 +353,11 @@ pub(super) unsafe extern "C" fn on_card_motion(
 ) -> gboolean {
     let intercept = with_app_ref(|app| should_intercept_webview_paging(app.review_view.page_total))
         .unwrap_or(false);
-    if intercept { TRUE } else { FALSE }
+    if intercept {
+        TRUE
+    } else {
+        FALSE
+    }
 }
 
 pub(super) unsafe extern "C" fn on_card_release(
@@ -361,7 +373,10 @@ pub(super) unsafe extern "C" fn on_card_release(
             app.review_view.clear_card_drag();
             return (false, CardGesture::None);
         }
-        (true, app.review_view.on_card_release((*event).x, (*event).y))
+        (
+            true,
+            app.review_view.on_card_release((*event).x, (*event).y),
+        )
     })
     .unwrap_or((false, CardGesture::None));
     if !intercept {
@@ -428,7 +443,13 @@ pub(super) unsafe extern "C" fn on_card_title_notify(
             page,
             total,
         } => {
-            crate::klog_info!("PERF", "RENDER_DONE cid={} mode={} ms={}", card_id, mode, ms);
+            crate::klog_info!(
+                "PERF",
+                "RENDER_DONE cid={} mode={} ms={}",
+                card_id,
+                mode,
+                ms
+            );
             let post = with_app(|app| {
                 if app.review_view.page_cur != page || app.review_view.page_total != total {
                     app.review_view.page_cur = page;
@@ -460,7 +481,10 @@ pub(super) unsafe extern "C" fn on_card_title_notify(
 
             if let Some((switch_notebook, trigger_clean)) = post {
                 if let Some(notebook) = switch_notebook {
-                    crate::klog_debug!("EINK", "Switching to PAGE_REVIEW atomically on RENDER_DONE.");
+                    crate::klog_debug!(
+                        "EINK",
+                        "Switching to PAGE_REVIEW atomically on RENDER_DONE."
+                    );
                     gtk_notebook_set_current_page(notebook, PAGE_REVIEW);
                 }
                 if trigger_clean {
@@ -515,7 +539,11 @@ unsafe extern "C" fn on_prefetch_miss_idle(_data: gpointer) -> gboolean {
     match res {
         Some(Ok(adv)) => apply_advance_result(adv),
         Some(Err(e)) => {
-            crate::klog_error!("ANKI", "prefetch_miss refresh_current_immediate error: {}", e);
+            crate::klog_error!(
+                "ANKI",
+                "prefetch_miss refresh_current_immediate error: {}",
+                e
+            );
         }
         None => {}
     }
@@ -559,8 +587,8 @@ pub(super) unsafe extern "C" fn on_settings_top_release(
     if !is_valid_release_event(event) {
         return TRUE;
     }
-    let back = with_app(|app| app.settings_view.on_top_release((*event).x, (*event).y))
-        .unwrap_or(false);
+    let back =
+        with_app(|app| app.settings_view.on_top_release((*event).x, (*event).y)).unwrap_or(false);
     if back {
         dismiss_osk_immediately();
         let nav = with_app(|app| {

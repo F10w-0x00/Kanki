@@ -179,7 +179,11 @@ pub unsafe fn make_font_desc(px: f64, bold: bool) -> *mut PangoFontDescription {
 /// Return a cached borrowed `PangoFontDescription` handle for draw/measure hot paths.
 /// Callers must NOT free the returned handle.
 unsafe fn cached_font_desc_for(family: &str, px: f64, bold: bool) -> *mut PangoFontDescription {
-    let key = (family.to_string(), (px * 10.0).round().max(1.0) as u32, bold);
+    let key = (
+        family.to_string(),
+        (px * 10.0).round().max(1.0) as u32,
+        bold,
+    );
     FONT_DESC_CACHE.with(|cell| {
         let mut map = cell.borrow_mut();
         if let Some(&desc) = map.get(&key) {
@@ -244,6 +248,7 @@ pub unsafe fn rounded_rect_path(cr: *mut cairo_t, r: Rect, radius: f64) {
 
 /// Draw a pure-white E-Ink pill button with crisp 3px pure-black border/underline press feedback
 /// (never solid-black area inversion, eliminating 2-frame black-box ghosting on Carta).
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn draw_pill_button(
     cr: *mut cairo_t,
     r: Rect,
@@ -343,6 +348,7 @@ pub unsafe fn draw_text_centered(
 }
 
 /// Draw left-aligned wrapped multi-line text starting at `(x, y)` within `max_w`, returning pixel height.
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn draw_text_wrapped(
     cr: *mut cairo_t,
     x: f64,
@@ -395,6 +401,7 @@ pub unsafe fn measure_text_px(cr: *mut cairo_t, text: &str, px: f64, bold: bool)
 }
 
 /// Draw left-aligned text vertically centered inside `r` with explicit font family.
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn draw_text_left_for(
     cr: *mut cairo_t,
     r: Rect,

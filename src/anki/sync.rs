@@ -408,11 +408,11 @@ fn resolve_sync_method_url(
 ) -> Result<reqwest::Url, AnkiError> {
     let base = match endpoint {
         Some(u) => u.clone(),
-        None => reqwest::Url::parse("https://sync.ankiweb.net/").map_err(|e| {
-            AnkiError::JsonError {
+        None => {
+            reqwest::Url::parse("https://sync.ankiweb.net/").map_err(|e| AnkiError::JsonError {
                 info: e.to_string(),
-            }
-        })?,
+            })?
+        }
     };
     base.join("sync/")
         .and_then(|u| u.join(method))
@@ -434,7 +434,11 @@ fn build_sync_header_json(hkey: &str, session_key: &str) -> Result<String, AnkiE
 }
 
 fn extract_redirect_location(resp: &reqwest::Response) -> Option<reqwest::Url> {
-    let raw = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+    let raw = resp
+        .headers()
+        .get(reqwest::header::LOCATION)?
+        .to_str()
+        .ok()?;
     let loc = sanitize_ini_value(raw);
     parse_endpoint_url(Some(&loc)).ok().flatten()
 }
@@ -944,19 +948,35 @@ pub fn format_sync_error(lang: UiLang, action: &str, err: &AnkiError) -> String 
     match lang {
         UiLang::En => match err {
             AnkiError::NetworkError { source } => match source.kind {
-                NetworkErrorKind::Offline => format!("{}: Network offline, check Kindle Wi-Fi", action),
-                NetworkErrorKind::Timeout => format!("{}: Connection timed out, please retry", action),
+                NetworkErrorKind::Offline => {
+                    format!("{}: Network offline, check Kindle Wi-Fi", action)
+                }
+                NetworkErrorKind::Timeout => {
+                    format!("{}: Connection timed out, please retry", action)
+                }
                 NetworkErrorKind::ProxyAuth => format!("{}: Proxy authentication failed", action),
-                NetworkErrorKind::Other => format!("{}: Network error, see log for details", action),
+                NetworkErrorKind::Other => {
+                    format!("{}: Network error, see log for details", action)
+                }
             },
             AnkiError::SyncError { source } => match source.kind {
-                SyncErrorKind::AuthFailed => format!("{}: Sign-in expired, sign in again in Settings", action),
-                SyncErrorKind::ClockIncorrect => format!("{}: Device clock is off, please sync time", action),
-                SyncErrorKind::ServerError => format!("{}: Server unavailable, try again later", action),
+                SyncErrorKind::AuthFailed => {
+                    format!("{}: Sign-in expired, sign in again in Settings", action)
+                }
+                SyncErrorKind::ClockIncorrect => {
+                    format!("{}: Device clock is off, please sync time", action)
+                }
+                SyncErrorKind::ServerError => {
+                    format!("{}: Server unavailable, try again later", action)
+                }
                 SyncErrorKind::ClientTooOld => format!("{}: Sync protocol version too old", action),
-                SyncErrorKind::UploadTooLarge => format!("{}: Collection exceeds server size limit", action),
+                SyncErrorKind::UploadTooLarge => {
+                    format!("{}: Collection exceeds server size limit", action)
+                }
                 SyncErrorKind::Conflict => format!("{}: Cloud sync conflict, please retry", action),
-                SyncErrorKind::DatabaseCheckRequired => format!("{}: Database integrity check required", action),
+                SyncErrorKind::DatabaseCheckRequired => {
+                    format!("{}: Database integrity check required", action)
+                }
                 SyncErrorKind::ServerMessage if !source.info.trim().is_empty() => {
                     let brief: String = source.info.trim().chars().take(52).collect();
                     format!("{}: {}", action, brief)
@@ -973,13 +993,19 @@ pub fn format_sync_error(lang: UiLang, action: &str, err: &AnkiError) -> String 
                 NetworkErrorKind::Other => format!("{}：网络异常，请查看日志", action),
             },
             AnkiError::SyncError { source } => match source.kind {
-                SyncErrorKind::AuthFailed => format!("{}：账号登录已失效，请在设置中重新登录", action),
-                SyncErrorKind::ClockIncorrect => format!("{}：设备时间误差过大，请校准时钟", action),
+                SyncErrorKind::AuthFailed => {
+                    format!("{}：账号登录已失效，请在设置中重新登录", action)
+                }
+                SyncErrorKind::ClockIncorrect => {
+                    format!("{}：设备时间误差过大，请校准时钟", action)
+                }
                 SyncErrorKind::ServerError => format!("{}：服务器暂时不可用，请稍后重试", action),
                 SyncErrorKind::ClientTooOld => format!("{}：客户端同步协议版本过旧", action),
                 SyncErrorKind::UploadTooLarge => format!("{}：集合体积超过服务器限制", action),
                 SyncErrorKind::Conflict => format!("{}：云端同步冲突，请重试", action),
-                SyncErrorKind::DatabaseCheckRequired => format!("{}：数据库校验异常，请检查集合", action),
+                SyncErrorKind::DatabaseCheckRequired => {
+                    format!("{}：数据库校验异常，请检查集合", action)
+                }
                 SyncErrorKind::ServerMessage if !source.info.trim().is_empty() => {
                     let brief: String = source.info.trim().chars().take(48).collect();
                     format!("{}：{}", action, brief)
@@ -1071,14 +1097,17 @@ fn run_login_blocking(
 
     let login_log = crate::log::format_login_start_message(user, &endpoint_label);
     crate::klog_info!("SYNC", "{}", login_log);
-    let login_res = rt.block_on(async {
-        login_with_redirects(user, pass.as_str(), endpoint_url, client).await
-    });
+    let login_res = rt
+        .block_on(async { login_with_redirects(user, pass.as_str(), endpoint_url, client).await });
     drop(pass);
 
     match login_res {
         Ok((hkey, new_endpoint)) => {
-            crate::klog_info!("SYNC", "Background login succeeded (hkey len={})", hkey.len());
+            crate::klog_info!(
+                "SYNC",
+                "Background login succeeded (hkey len={})",
+                hkey.len()
+            );
             LoginOutcome::Success {
                 hkey,
                 sync_server: sanitize_ini_value(&sync_server),
@@ -1189,12 +1218,7 @@ pub(crate) fn verify_and_install_temp_collection(
         };
         if let Ok(dir) = fs::File::open(dir_path) {
             if let Err(e) = dir.sync_all() {
-                crate::klog_warn!(
-                    "SYNC",
-                    "Parent dir fsync failed for {:?}: {}",
-                    dir_path,
-                    e
-                );
+                crate::klog_warn!("SYNC", "Parent dir fsync failed for {:?}: {}", dir_path, e);
             }
         }
     }
@@ -1364,7 +1388,12 @@ fn run_sync_blocking(
         if let Some(parent) = col_path.parent() {
             if !parent.as_os_str().is_empty() {
                 if let Err(e) = fs::create_dir_all(parent) {
-                    crate::klog_error!("SYNC", "Creating collection dir {:?} failed: {}", parent, e);
+                    crate::klog_error!(
+                        "SYNC",
+                        "Creating collection dir {:?} failed: {}",
+                        parent,
+                        e
+                    );
                     return SyncOutcome::Error(format!("{}: {}", lang.action_download_failed(), e));
                 }
             }
@@ -1463,7 +1492,11 @@ fn run_sync_blocking(
                 crate::klog_error!("SYNC", "WAL checkpoint after normal_sync failed: {}", e);
             }
             if let Err(e) = col.close(None) {
-                crate::klog_error!("SYNC", "Closing collection after normal_sync failed: {:?}", e);
+                crate::klog_error!(
+                    "SYNC",
+                    "Closing collection after normal_sync failed: {:?}",
+                    e
+                );
             }
 
             match res {
@@ -1530,7 +1563,11 @@ fn run_sync_blocking(
             if let Err(prep_err) = prepare_collection_for_upload(&col) {
                 crate::klog_error!("SYNC", "Pre-upload prepare failed: {}", prep_err);
                 let _ = col.close(None);
-                return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), prep_err));
+                return SyncOutcome::Error(format!(
+                    "{}: {}",
+                    lang.action_upload_failed(),
+                    prep_err
+                ));
             }
             if let Err(cp_err) = checkpoint_collection_wal(&col) {
                 crate::klog_error!("SYNC", "Pre-upload WAL checkpoint failed: {}", cp_err);
@@ -1544,7 +1581,11 @@ fn run_sync_blocking(
                 return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), cp_err));
             }
             if let Err(close_err) = col.close(Some(SchemaVersion::V18)) {
-                crate::klog_error!("SYNC", "Closing collection for upload failed: {:?}", close_err);
+                crate::klog_error!(
+                    "SYNC",
+                    "Closing collection for upload failed: {:?}",
+                    close_err
+                );
                 return SyncOutcome::Error(format!(
                     "{}: {:?}",
                     lang.action_upload_failed(),
@@ -1752,10 +1793,7 @@ mod tests {
 
     #[test]
     fn zstd_streaming_file_roundtrip_uses_bounded_buffer() {
-        assert!(
-            SYNC_STREAM_BUF_BYTES <= 2 * 1024 * 1024,
-            "streaming buffer must stay <= 2 MiB"
-        );
+        const _: () = assert!(SYNC_STREAM_BUF_BYTES <= 2 * 1024 * 1024);
 
         let dir = std::env::temp_dir().join(format!("kanki_zstd_stream_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

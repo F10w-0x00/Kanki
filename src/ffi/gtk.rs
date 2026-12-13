@@ -256,7 +256,9 @@ pub unsafe fn connect_signal(widget: *mut GtkWidget, sig_name: &str, handler: us
     g_signal_connect_data(
         widget as gpointer,
         sig.as_ptr(),
-        Some(std::mem::transmute::<usize, unsafe extern "C" fn()>(handler)),
+        Some(std::mem::transmute::<usize, unsafe extern "C" fn()>(
+            handler,
+        )),
         ptr::null_mut(),
         None,
         0,

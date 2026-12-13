@@ -42,14 +42,7 @@ extern "C" {
 /// Send a direct `/dev/fb0` `MXCFB_SEND_UPDATE` ioctl for rectangle `(x, y, w, h)`.
 /// Passing `w == 0 || h == 0` targets the full framebuffer reported by `FBIOGET_VSCREENINFO`.
 /// Returns `true` if the kernel EPDC accepted the update, or `false` if unavailable.
-pub fn send_mxcfb_update(
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-    waveform: u32,
-    update_mode: u32,
-) -> bool {
+pub fn send_mxcfb_update(x: u32, y: u32, w: u32, h: u32, waveform: u32, update_mode: u32) -> bool {
     #[cfg(unix)]
     {
         let marker = next_update_marker();

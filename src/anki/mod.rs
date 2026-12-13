@@ -429,10 +429,7 @@ impl AnkiService {
             {
                 return Err(format!("Deck {} not found", deck_id));
             }
-            let cur_id = col
-                .get_current_deck()
-                .map(|d| d.id)
-                .unwrap_or(DeckId(1));
+            let cur_id = col.get_current_deck().map(|d| d.id).unwrap_or(DeckId(1));
             if cur_id != target {
                 // Persist `curDeck` in-place without an undoable `Op::SetCurrentDeck` step
                 // and without bumping `col.mod` or marking `config.usn` dirty on read-only browse.
@@ -455,7 +452,12 @@ impl AnkiService {
                 false
             }
         };
-        crate::klog_info!("ANKI", "Selected deck {} (switched={})", deck_id, switched_deck);
+        crate::klog_info!(
+            "ANKI",
+            "Selected deck {} (switched={})",
+            deck_id,
+            switched_deck
+        );
         let adv = self.advance_after_mutation(None)?;
         if switched_deck {
             self.wal_checkpoint()?;
@@ -544,7 +546,12 @@ impl AnkiService {
                         LeechNotice::TaggedOnly
                     };
                     self.last_leech_notice = Some(notice);
-                    crate::klog_info!("ANKI", "Leech triggered on card {} ({:?})", active_cid.0, notice);
+                    crate::klog_info!(
+                        "ANKI",
+                        "Leech triggered on card {} ({:?})",
+                        active_cid.0,
+                        notice
+                    );
                 }
                 self.clear_active_card();
                 crate::klog_info!(
@@ -592,8 +599,7 @@ impl AnkiService {
         }
         {
             let col = self.col.as_mut().ok_or("Collection not open")?;
-            col.undo()
-                .map_err(|e| format!("Undo failed: {:?}", e))?;
+            col.undo().map_err(|e| format!("Undo failed: {:?}", e))?;
         }
         self.clear_active_card();
         crate::klog_info!("ANKI", "Undo succeeded.");
@@ -809,12 +815,7 @@ fn extract_intervals(col: &mut Collection, states: &SchedulingStates) -> [String
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| fallback.to_string())
     };
-    [
-        get(0, "<10m"),
-        get(1, "1d"),
-        get(2, "3d"),
-        get(3, "5d"),
-    ]
+    [get(0, "<10m"), get(1, "1d"), get(2, "3d"), get(3, "5d")]
 }
 
 pub fn strip_invisible_bidi(s: &str) -> String {
@@ -926,7 +927,12 @@ mod tests {
         let (mut svc, _parent, child_id) = setup_service_with_decks();
         let first = svc.enter_deck(child_id).unwrap();
         let (c1, c2) = match first {
-            AdvanceResult::RenderImmediate { current, next, counts, .. } => {
+            AdvanceResult::RenderImmediate {
+                current,
+                next,
+                counts,
+                ..
+            } => {
                 assert_eq!(counts.new, 3);
                 assert_eq!(counts.active_queue, ActiveQueue::New);
                 (current.card_id, next.expect("prefetched card 2").card_id)
@@ -941,7 +947,11 @@ mod tests {
         // Rating c1 as Easy (leaves intraday learning) with prefetched c2 -> PrefetchHit!
         let second = svc.rate_card(c1, Rating::Easy, Some(c2)).unwrap();
         match second {
-            AdvanceResult::PrefetchHit { shown_card_id, can_undo, .. } => {
+            AdvanceResult::PrefetchHit {
+                shown_card_id,
+                can_undo,
+                ..
+            } => {
                 assert_eq!(shown_card_id, c2);
                 assert!(can_undo);
             }
@@ -959,7 +969,9 @@ mod tests {
 
         // Bury c1 -> moves to c2
         let c2 = match svc.bury_current().unwrap() {
-            AdvanceResult::RenderImmediate { current, can_undo, .. } => {
+            AdvanceResult::RenderImmediate {
+                current, can_undo, ..
+            } => {
                 assert_ne!(current.card_id, c1);
                 assert!(can_undo);
                 current.card_id
@@ -1044,7 +1056,11 @@ mod tests {
 
         // 1. rate_card() must leave WAL truncated to 0 bytes
         let _ = svc.rate_card(c1, Rating::Easy, None).unwrap();
-        assert_eq!(wal_file_len(&col_path), 0, "WAL must be 0 bytes after rate_card");
+        assert_eq!(
+            wal_file_len(&col_path),
+            0,
+            "WAL must be 0 bytes after rate_card"
+        );
 
         // 2. undo() must leave WAL truncated to 0 bytes
         let _ = svc.undo().unwrap();
@@ -1052,7 +1068,11 @@ mod tests {
 
         // 3. bury_current() must leave WAL truncated to 0 bytes
         let _ = svc.bury_current().unwrap();
-        assert_eq!(wal_file_len(&col_path), 0, "WAL must be 0 bytes after bury_current");
+        assert_eq!(
+            wal_file_len(&col_path),
+            0,
+            "WAL must be 0 bytes after bury_current"
+        );
 
         // 4. suspend_current() must leave WAL truncated to 0 bytes
         let _ = svc.suspend_current().unwrap();
@@ -1063,7 +1083,11 @@ mod tests {
         );
 
         svc.close_collection();
-        assert_eq!(wal_file_len(&col_path), 0, "WAL must be 0 bytes after close");
+        assert_eq!(
+            wal_file_len(&col_path),
+            0,
+            "WAL must be 0 bytes after close"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1157,7 +1181,10 @@ mod tests {
         );
         let refreshed_cid = match recovered {
             AdvanceResult::RenderImmediate { current, .. } => current.card_id,
-            other => panic!("Expected RenderImmediate after stale recovery, got {:?}", other),
+            other => panic!(
+                "Expected RenderImmediate after stale recovery, got {:?}",
+                other
+            ),
         };
         assert_eq!(svc.active_card_id(), Some(refreshed_cid));
         assert!(svc.current_states.is_some());
@@ -1263,8 +1290,15 @@ mod tests {
             }
             other => panic!("Expected DeckA card, got {:?}", other),
         }
-        assert!(!svc.can_undo(), "entering DeckA must not pollute undo stack");
-        assert_eq!(col_mod(&mut svc), mod_before, "entering DeckA must not bump col.mod");
+        assert!(
+            !svc.can_undo(),
+            "entering DeckA must not pollute undo stack"
+        );
+        assert_eq!(
+            col_mod(&mut svc),
+            mod_before,
+            "entering DeckA must not bump col.mod"
+        );
 
         // 2. Switch to Deck B (read-only): must invalidate/rebuild queue, keep can_undo == false, preserve col.mod
         let b1 = match svc.enter_deck(deck_b_id).unwrap() {
@@ -1285,8 +1319,15 @@ mod tests {
             }
             other => panic!("Expected DeckB card, got {:?}", other),
         };
-        assert!(!svc.can_undo(), "switching to DeckB must not pollute undo stack");
-        assert_eq!(col_mod(&mut svc), mod_before, "switching to DeckB must not bump col.mod");
+        assert!(
+            !svc.can_undo(),
+            "switching to DeckB must not pollute undo stack"
+        );
+        assert_eq!(
+            col_mod(&mut svc),
+            mod_before,
+            "switching to DeckB must not bump col.mod"
+        );
 
         // 3. Rate 1 card in Deck B -> can_undo becomes true; undo restores b1 in DeckB without jumping to DeckA
         let _ = svc.rate_card(b1, Rating::Easy, None).unwrap();
@@ -1299,9 +1340,15 @@ mod tests {
                 deck_name,
                 ..
             } => {
-                assert_eq!(deck_name, "DeckB", "undo must stay in DeckB, never jump to DeckA");
+                assert_eq!(
+                    deck_name, "DeckB",
+                    "undo must stay in DeckB, never jump to DeckA"
+                );
                 assert_eq!(current.card_id, b1, "undo must restore DeckB card b1");
-                assert!(!can_undo, "no stale Op::SetCurrentDeck undo entry should remain");
+                assert!(
+                    !can_undo,
+                    "no stale Op::SetCurrentDeck undo entry should remain"
+                );
             }
             other => panic!("Expected RenderImmediate restoring b1, got {:?}", other),
         }

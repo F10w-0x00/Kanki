@@ -422,7 +422,8 @@ impl UiLang {
             }
             Self::Zh => {
                 if trimmed.is_empty() {
-                    "本地与云端集合存在结构差异，必须执行单向全量同步（仅同步数据库，不下载媒体）：".to_string()
+                    "本地与云端集合存在结构差异，必须执行单向全量同步（仅同步数据库，不下载媒体）："
+                        .to_string()
                 } else {
                     format!("{}\n\n请选择全量同步方向：", trimmed)
                 }
@@ -579,7 +580,9 @@ impl UiLang {
 
     pub fn dialog_sync_busy_body(self) -> &'static str {
         match self {
-            Self::En => "A cloud sync is currently running. Would you like to cancel it or keep waiting?",
+            Self::En => {
+                "A cloud sync is currently running. Would you like to cancel it or keep waiting?"
+            }
             Self::Zh => "后台正在与云端同步集合，是否取消当前同步？",
         }
     }
@@ -724,7 +727,10 @@ mod tests {
     fn bilingual_labels_are_non_empty_and_distinct() {
         assert_eq!(UiLang::En.btn_show_answer(), "Show Answer");
         assert_eq!(UiLang::Zh.btn_show_answer(), "显  示  答  案");
-        assert_eq!(UiLang::En.rating_labels(), ["Again", "Hard", "Good", "Easy"]);
+        assert_eq!(
+            UiLang::En.rating_labels(),
+            ["Again", "Hard", "Good", "Easy"]
+        );
         assert_eq!(UiLang::Zh.rating_labels(), ["重来", "困难", "良好", "简单"]);
         assert_eq!(UiLang::En.deck_due_summary(10), "Due 10");
         assert_eq!(UiLang::Zh.deck_due_summary(10), "待复习 10 张");

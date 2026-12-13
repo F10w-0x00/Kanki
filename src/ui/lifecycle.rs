@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Mutex, OnceLock};
 
-use crate::anki::sync::{
-    spawn_collection_sync_with_notify, LoginOutcome, SyncMode, SyncOutcome,
-};
+use crate::anki::sync::{spawn_collection_sync_with_notify, LoginOutcome, SyncMode, SyncOutcome};
 use crate::ffi::gtk::*;
 use crate::logic::DeviceLifecycleEvent;
 use crate::ui::dialog::{
@@ -112,7 +110,10 @@ pub(super) fn shutdown_cleanly() {
     });
     if let Some((watcher, sync_join)) = cleanup {
         if let Some(handle) = sync_join {
-            crate::klog_info!("HOST", "Waiting for cancelled sync worker to exit cleanly...");
+            crate::klog_info!(
+                "HOST",
+                "Waiting for cancelled sync worker to exit cleanly..."
+            );
             let _ = handle.join();
         }
         if let Some(mut w) = watcher {
@@ -310,11 +311,9 @@ unsafe fn reopen_collection_and_refresh_decks() {
             if let Err(e) = app.anki.open_collection(&col_path, &media_dir, &media_db) {
                 crate::klog_error!("SYNC", "Failed to reopen collection after sync: {}", e);
             } else if let Ok(data) = app.anki.get_deck_list_data() {
-                app.deck_view.state.set_data(
-                    data.decks,
-                    data.total_due,
-                    data.studied_today,
-                );
+                app.deck_view
+                    .state
+                    .set_data(data.decks, data.total_due, data.studied_today);
             }
         }
         app.deck_view.queue_redraw_all();
@@ -380,7 +379,8 @@ unsafe extern "C" fn on_login_done_idle(_data: gpointer) -> gboolean {
                     Err(e) => {
                         crate::klog_error!("CONFIG", "Save login token failed: {}", e);
                         let err_msg = app.config.language.err_config_save();
-                        app.settings_view.sync_from_config(&app.config, Some(err_msg));
+                        app.settings_view
+                            .sync_from_config(&app.config, Some(err_msg));
                         None
                     }
                 }
@@ -400,7 +400,8 @@ unsafe extern "C" fn on_login_done_idle(_data: gpointer) -> gboolean {
         Some(Some(LoginOutcome::Error(msg))) => {
             if !msg.is_empty() {
                 with_app(|app| {
-                    app.settings_view.set_status_for_config(&app.config, Some(&msg));
+                    app.settings_view
+                        .set_status_for_config(&app.config, Some(&msg));
                 });
             }
             FALSE
@@ -546,7 +547,11 @@ fn persist_redirected_endpoint(new_endpoint: Option<String>) {
                     crate::klog_info!("SYNC", "Persisting redirected sync endpoint: {}", trimmed);
                     app.config.sync_endpoint_cache = trimmed;
                     if let Err(e) = app.config.save() {
-                        crate::klog_error!("CONFIG", "Persisting redirected endpoint failed: {}", e);
+                        crate::klog_error!(
+                            "CONFIG",
+                            "Persisting redirected endpoint failed: {}",
+                            e
+                        );
                         return Some(app.config.language.err_config_save());
                     }
                 }

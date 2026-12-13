@@ -12,9 +12,7 @@ use crate::ffi::cairo::*;
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::*;
 use crate::i18n::UiLang;
-use crate::logic::{
-    classify_card_gesture, compute_review_counter_start_x, CardGesture,
-};
+use crate::logic::{classify_card_gesture, compute_review_counter_start_x, CardGesture};
 use crate::ui::focus_timer::FocusTimerWidget;
 use crate::ui::theme::*;
 
@@ -104,15 +102,27 @@ impl ReviewView {
         card_uri: &str,
         top_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
         top_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        top_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        timer_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
+        top_release: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
+        timer_expose: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventExpose,
+            gpointer,
+        ) -> gboolean,
         title_notify: unsafe extern "C" fn(*mut GtkWidget, gpointer, gpointer),
         wv_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
         wv_motion: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventMotion, gpointer) -> gboolean,
         wv_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
         bot_expose: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventExpose, gpointer) -> gboolean,
         bot_press: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
-        bot_release: unsafe extern "C" fn(*mut GtkWidget, *mut GdkEventButton, gpointer) -> gboolean,
+        bot_release: unsafe extern "C" fn(
+            *mut GtkWidget,
+            *mut GdkEventButton,
+            gpointer,
+        ) -> gboolean,
     ) -> Self {
         let root = gtk_vbox_new(FALSE, 0);
         let white = GdkColor {
@@ -269,7 +279,14 @@ impl ReviewView {
 
     pub unsafe fn draw_top(&self, cr: *mut cairo_t, lang: UiLang) {
         fill_white(cr);
-        draw_hline(cr, 0.0, TOP_AREA_W as f64, (TOP_BAR_H as f64) - 0.75, 1.5, 0.0);
+        draw_hline(
+            cr,
+            0.0,
+            TOP_AREA_W as f64,
+            (TOP_BAR_H as f64) - 0.75,
+            1.5,
+            0.0,
+        );
 
         let btn_bold = !lang.is_cjk();
 
@@ -347,14 +364,7 @@ impl ReviewView {
         // Subtle long-card page indicator ONLY when card spans > 1 screen (zero paging bar!)
         if self.page_total > 1 {
             let p_str = format!("{}/{}", self.page_cur, self.page_total);
-            draw_text_centered(
-                cr,
-                REVIEW_PAGE_INDICATOR_RECT,
-                &p_str,
-                22.0,
-                true,
-                0.35,
-            );
+            draw_text_centered(cr, REVIEW_PAGE_INDICATOR_RECT, &p_str, 22.0, true, 0.35);
         }
 
         // Undo button
@@ -595,7 +605,12 @@ impl ReviewView {
         );
         draw_text_centered(
             cr,
-            Rect::new(BTN_FULL.x + 16.0, BTN_FULL.y + 38.0, BTN_FULL.w - 32.0, 48.0),
+            Rect::new(
+                BTN_FULL.x + 16.0,
+                BTN_FULL.y + 38.0,
+                BTN_FULL.w - 32.0,
+                48.0,
+            ),
             label,
             label_px,
             label_bold,
@@ -648,7 +663,9 @@ impl ReviewView {
             (ReviewStage::Finished, BottomPress::Full) if BTN_FULL.contains(x, y) => {
                 ReviewAction::BackToDecks
             }
-            (ReviewStage::Flipped, BottomPress::RateIdx(i)) if Self::rate_rect(i).contains(x, y) => {
+            (ReviewStage::Flipped, BottomPress::RateIdx(i))
+                if Self::rate_rect(i).contains(x, y) =>
+            {
                 let rating = match i {
                     0 => Rating::Again,
                     1 => Rating::Hard,

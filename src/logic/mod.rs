@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use crate::anki::DeckItem;
 use crate::config::BUILTIN_FOCUS_TIMER_SECS;
 
-/// ============================================================================
-/// 1. Configurable Circular Focus Timer State Machine (default 20s, 0 = disabled)
-/// ============================================================================
+// ============================================================================
+// 1. Configurable Circular Focus Timer State Machine (default 20s, 0 = disabled)
+// ============================================================================
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusTimerState {
     Hidden,
@@ -115,9 +115,9 @@ impl FocusTimerState {
     }
 }
 
-/// ============================================================================
-/// 2. Auto-Expanded Paginated Deck Browser Logic (10 rows / page)
-/// ============================================================================
+// ============================================================================
+// 2. Auto-Expanded Paginated Deck Browser Logic (10 rows / page)
+// ============================================================================
 pub const DECK_PAGE_SIZE: usize = 10;
 
 #[derive(Debug, Clone)]
@@ -247,9 +247,9 @@ impl DeckBrowserState {
     }
 }
 
-/// ============================================================================
-/// 3. GDK-Level Zero-Bar Swipe & Tap-Zone Gesture Classifier
-/// ============================================================================
+// ============================================================================
+// 3. GDK-Level Zero-Bar Swipe & Tap-Zone Gesture Classifier
+// ============================================================================
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardGesture {
     PageNext,
@@ -318,9 +318,9 @@ pub fn classify_deck_swipe(start_x: f64, start_y: f64, end_x: f64, end_y: f64) -
     DeckSwipe::Tap
 }
 
-/// ============================================================================
-/// 4. Kindle LIPC Power/USB Lifecycle Event Parser
-/// ============================================================================
+// ============================================================================
+// 4. Kindle LIPC Power/USB Lifecycle Event Parser
+// ============================================================================
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceLifecycleEvent {
     /// Kindle entering sleep/screensaver or exporting `/mnt/us` over USB ->
@@ -354,9 +354,9 @@ pub fn parse_lipc_lifecycle_event(line: &str) -> Option<DeviceLifecycleEvent> {
     None
 }
 
-/// ============================================================================
-/// 5. ES5-Safe Host->WebView JSON Escaper (WebKitGTK 1.0 / 2012 JavaScriptCore)
-/// ============================================================================
+// ============================================================================
+// 5. ES5-Safe Host->WebView JSON Escaper (WebKitGTK 1.0 / 2012 JavaScriptCore)
+// ============================================================================
 /// Escape serialized JSON so it is valid inside an ES5 JavaScript expression
 /// (ES5 rejects literal U+2028/U+2029 inside string literals), contains no raw
 /// NUL bytes, and never emits `</` that could break embedded script boundaries.
@@ -383,9 +383,9 @@ pub fn js_safe_json(raw: &str) -> String {
     out
 }
 
-/// ============================================================================
-/// 6. E-Ink Post-Transition Tap Debouncer & Primary-Button Event Filter
-/// ============================================================================
+// ============================================================================
+// 6. E-Ink Post-Transition Tap Debouncer & Primary-Button Event Filter
+// ============================================================================
 pub const GDK_EVENT_BUTTON_PRESS: i32 = 4;
 pub const PRIMARY_MOUSE_BUTTON: u32 = 1;
 pub const TRANSITION_DEBOUNCE_MS: u64 = 300;
@@ -445,9 +445,9 @@ impl TapDebouncer {
     }
 }
 
-/// ============================================================================
-/// 7. Sync Endpoint Fallback Tracker & Re-Entrant Modal Dialog Guard
-/// ============================================================================
+// ============================================================================
+// 7. Sync Endpoint Fallback Tracker & Re-Entrant Modal Dialog Guard
+// ============================================================================
 pub const ENDPOINT_FALLBACK_ERROR_THRESHOLD: u32 = 2;
 
 /// Tracks consecutive sync failures against a cached redirected shard endpoint and
@@ -503,9 +503,9 @@ impl Drop for ModalGuard {
     }
 }
 
-/// ============================================================================
-/// 8. Configurable N-Card Auto-GC16 Anti-Ghosting Refresh Counter
-/// ============================================================================
+// ============================================================================
+// 8. Configurable N-Card Auto-GC16 Anti-Ghosting Refresh Counter
+// ============================================================================
 /// Tracks reviewed cards since the last full GC16 anti-ghosting refresh.
 /// `interval == 0` disables automatic refreshes (manual-only mode).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -538,9 +538,9 @@ impl AutoRefreshCounter {
     }
 }
 
-/// ============================================================================
-/// 9. Safe Layout & Overflow Guards (Review Counter, Deep Subdecks, Modal Sheet)
-/// ============================================================================
+// ============================================================================
+// 9. Safe Layout & Overflow Guards (Review Counter, Deep Subdecks, Modal Sheet)
+// ============================================================================
 pub const MAX_DECK_INDENT_DEPTH: usize = 6;
 pub const DECK_INDENT_STEP_PX: f64 = 34.0;
 pub const DECK_COUNT_COL_W: f64 = 92.0;
@@ -597,11 +597,7 @@ pub fn compute_deck_row_layout(
     let counts_left = col_x + col_w - DECK_COUNTS_TOTAL_W;
     let name_w = (counts_left - 12.0 - text_x).max(160.0);
     let c0 = counts_left + 8.0;
-    let count_xs = [
-        c0,
-        c0 + DECK_COUNT_COL_STEP,
-        c0 + 2.0 * DECK_COUNT_COL_STEP,
-    ];
+    let count_xs = [c0, c0 + DECK_COUNT_COL_STEP, c0 + 2.0 * DECK_COUNT_COL_STEP];
     DeckRowLayout {
         clamped_depth,
         indent_px,
@@ -632,12 +628,7 @@ pub fn estimate_wrapped_lines(text: &str, max_w: f64, font_px: f64) -> usize {
 
 /// Truncate `text` cleanly on UTF-8 char boundaries so estimated wrapped height fits
 /// within `max_lines`, appending `"..."` if truncated.
-pub fn truncate_wrapped_message(
-    text: &str,
-    max_w: f64,
-    font_px: f64,
-    max_lines: usize,
-) -> String {
+pub fn truncate_wrapped_message(text: &str, max_w: f64, font_px: f64, max_lines: usize) -> String {
     if max_lines == 0 || text.trim().is_empty() {
         return String::new();
     }
@@ -750,9 +741,9 @@ pub fn plan_choice_dialog_layout(
     }
 }
 
-/// ============================================================================
-/// 10. Kindle OSK Invocation & Focus-Out Debounce Helpers
-/// ============================================================================
+// ============================================================================
+// 10. Kindle OSK Invocation & Focus-Out Debounce Helpers
+// ============================================================================
 pub const OSK_FOCUS_OUT_DEBOUNCE_MS: u32 = 80;
 
 /// Format the `com.lab126.keyboard open` LIPC payload with flag `0` (plain X11 input,
@@ -763,9 +754,9 @@ pub fn format_kindle_keyboard_open_arg(app_id: &str) -> String {
     format!("{}:abc:0", clean)
 }
 
-/// ============================================================================
-/// 11. FIFO Host->WebView Command Queue & Single-Page WebView Tap Passthrough
-/// ============================================================================
+// ============================================================================
+// 11. FIFO Host->WebView Command Queue & Single-Page WebView Tap Passthrough
+// ============================================================================
 pub const MAX_PENDING_CARD_SCRIPTS: usize = 64;
 
 /// FIFO queue holding Host->WebView JS commands until `CARD_READY` arrives and
@@ -807,9 +798,9 @@ pub fn should_intercept_webview_paging(page_total: u32) -> bool {
     page_total > 1
 }
 
-/// ============================================================================
-/// 12. Debounced Config Persistence (500ms Flash-Wear Reduction)
-/// ============================================================================
+// ============================================================================
+// 12. Debounced Config Persistence (500ms Flash-Wear Reduction)
+// ============================================================================
 pub const CONFIG_SAVE_DEBOUNCE_MS: u32 = 500;
 
 /// Coalesces rapid `A+`/`A-` (or timer stepper) config changes into a single
@@ -870,8 +861,17 @@ mod tests {
         for step in 0..19 {
             assert!(t.tick(), "step {} should keep ticking", step);
         }
-        assert_eq!(t, FocusTimerState::Running { remaining: 1, total: 20 });
-        assert!(!t.tick(), "20th tick transitions to Expired and stops timer");
+        assert_eq!(
+            t,
+            FocusTimerState::Running {
+                remaining: 1,
+                total: 20
+            }
+        );
+        assert!(
+            !t.tick(),
+            "20th tick transitions to Expired and stops timer"
+        );
         assert_eq!(t, FocusTimerState::Expired);
         assert_eq!(t.remaining_fraction(), Some(0.0));
         t = FocusTimerState::hide();
@@ -896,24 +896,57 @@ mod tests {
         for _ in 0..7 {
             assert!(t.tick());
         }
-        assert_eq!(t, FocusTimerState::Running { remaining: 13, total: 20 });
+        assert_eq!(
+            t,
+            FocusTimerState::Running {
+                remaining: 13,
+                total: 20
+            }
+        );
 
         assert!(t.pause(), "pause should transition Running -> Paused");
         assert!(t.is_paused());
         assert!(!t.is_active());
-        assert_eq!(t, FocusTimerState::Paused { remaining: 13, total: 20 });
+        assert_eq!(
+            t,
+            FocusTimerState::Paused {
+                remaining: 13,
+                total: 20
+            }
+        );
         assert_eq!(t.remaining_fraction(), Some(13.0 / 20.0));
 
         // Ticking while paused must not decrement remaining seconds
         assert!(!t.tick());
-        assert_eq!(t, FocusTimerState::Paused { remaining: 13, total: 20 });
+        assert_eq!(
+            t,
+            FocusTimerState::Paused {
+                remaining: 13,
+                total: 20
+            }
+        );
 
-        assert!(t.resume(), "resume should restore Running with exact remaining seconds");
-        assert_eq!(t, FocusTimerState::Running { remaining: 13, total: 20 });
+        assert!(
+            t.resume(),
+            "resume should restore Running with exact remaining seconds"
+        );
+        assert_eq!(
+            t,
+            FocusTimerState::Running {
+                remaining: 13,
+                total: 20
+            }
+        );
         for _ in 0..12 {
             assert!(t.tick());
         }
-        assert_eq!(t, FocusTimerState::Running { remaining: 1, total: 20 });
+        assert_eq!(
+            t,
+            FocusTimerState::Running {
+                remaining: 1,
+                total: 20
+            }
+        );
         assert!(!t.tick(), "final tick transitions cleanly to Expired");
         assert_eq!(t, FocusTimerState::Expired);
         assert!(!t.pause());
@@ -946,12 +979,27 @@ mod tests {
 
     #[test]
     fn gesture_classifier_supports_swipe_and_safe_tap_zones() {
-        assert_eq!(classify_card_gesture(500.0, 800.0, 505.0, 700.0, 1200.0), CardGesture::PageNext);
-        assert_eq!(classify_card_gesture(500.0, 400.0, 500.0, 520.0, 1200.0), CardGesture::PagePrev);
-        assert_eq!(classify_card_gesture(500.0, 1000.0, 502.0, 1004.0, 1200.0), CardGesture::PageNext);
-        assert_eq!(classify_card_gesture(500.0, 200.0, 503.0, 202.0, 1200.0), CardGesture::PagePrev);
+        assert_eq!(
+            classify_card_gesture(500.0, 800.0, 505.0, 700.0, 1200.0),
+            CardGesture::PageNext
+        );
+        assert_eq!(
+            classify_card_gesture(500.0, 400.0, 500.0, 520.0, 1200.0),
+            CardGesture::PagePrev
+        );
+        assert_eq!(
+            classify_card_gesture(500.0, 1000.0, 502.0, 1004.0, 1200.0),
+            CardGesture::PageNext
+        );
+        assert_eq!(
+            classify_card_gesture(500.0, 200.0, 503.0, 202.0, 1200.0),
+            CardGesture::PagePrev
+        );
         // Middle 30% tap is a safe no-op
-        assert_eq!(classify_card_gesture(500.0, 600.0, 501.0, 601.0, 1200.0), CardGesture::None);
+        assert_eq!(
+            classify_card_gesture(500.0, 600.0, 501.0, 601.0, 1200.0),
+            CardGesture::None
+        );
     }
 
     #[test]
@@ -1024,7 +1072,10 @@ mod tests {
         assert!(debouncer.allow_at(t0), "initial tap must be allowed");
 
         debouncer.record_transition_at(t0);
-        assert!(!debouncer.allow_at(t0), "0ms after flip/rate must be blocked");
+        assert!(
+            !debouncer.allow_at(t0),
+            "0ms after flip/rate must be blocked"
+        );
         assert!(
             !debouncer.allow_at(t0 + Duration::from_millis(150)),
             "150ms double-tap must be blocked"
@@ -1049,9 +1100,15 @@ mod tests {
         assert!(!tracker.record_error(false));
         assert!(!tracker.record_error(false));
 
-        assert!(!tracker.record_error(true), "first error should not immediately reset");
+        assert!(
+            !tracker.record_error(true),
+            "first error should not immediately reset"
+        );
         tracker.record_success();
-        assert!(!tracker.record_error(true), "success resets consecutive error counter");
+        assert!(
+            !tracker.record_error(true),
+            "success resets consecutive error counter"
+        );
         assert!(
             tracker.record_error(true),
             "second consecutive error against cached shard must trigger fallback"
@@ -1066,8 +1123,8 @@ mod tests {
     fn modal_guard_blocks_nested_entry_and_releases_on_drop() {
         static TEST_MODAL: AtomicBool = AtomicBool::new(false);
         {
-            let _outer = ModalGuard::try_enter(&TEST_MODAL)
-                .expect("outer modal guard must succeed");
+            let _outer =
+                ModalGuard::try_enter(&TEST_MODAL).expect("outer modal guard must succeed");
             assert!(
                 ModalGuard::try_enter(&TEST_MODAL).is_none(),
                 "nested modal entry must be rejected without clobbering active dialog"
@@ -1130,8 +1187,14 @@ mod tests {
     fn deck_row_layout_clamps_deep_nesting_and_fits_five_digit_counts() {
         let deep = compute_deck_row_layout(56.0, 960.0, 20, true);
         assert_eq!(deep.clamped_depth, MAX_DECK_INDENT_DEPTH);
-        assert_eq!(deep.indent_px, (MAX_DECK_INDENT_DEPTH as f64) * DECK_INDENT_STEP_PX);
-        assert!(deep.name_w >= 160.0, "deep subdeck name must keep readable width");
+        assert_eq!(
+            deep.indent_px,
+            (MAX_DECK_INDENT_DEPTH as f64) * DECK_INDENT_STEP_PX
+        );
+        assert!(
+            deep.name_w >= 160.0,
+            "deep subdeck name must keep readable width"
+        );
         assert!(
             deep.text_x + deep.name_w < deep.count_xs[0],
             "deck name must never overlap 5-digit count columns"
@@ -1179,7 +1242,10 @@ mod tests {
     fn kindle_keyboard_open_arg_disables_composition_callback_and_status_truncates_utf8() {
         let arg = format_kindle_keyboard_open_arg("com.kanki.app");
         assert_eq!(arg, "com.kanki.app:abc:0");
-        assert!(!arg.ends_with(":1"), "COMPOSITION_ENABLED flag 1 causes kb ServiceUnknown");
+        assert!(
+            !arg.ends_with(":1"),
+            "COMPOSITION_ENABLED flag 1 causes kb ServiceUnknown"
+        );
         assert_eq!(OSK_FOCUS_OUT_DEBOUNCE_MS, 80);
 
         let long_cjk = "连接同步服务器失败，请检查网络和自定义同步地址配置。".repeat(8);
@@ -1261,7 +1327,10 @@ mod tests {
             Ok(())
         });
         assert!(matches!(first, Some(Ok(()))));
-        assert_eq!(writes, 1, "5 rapid A+ taps must produce exactly 1 config.ini write");
+        assert_eq!(
+            writes, 1,
+            "5 rapid A+ taps must produce exactly 1 config.ini write"
+        );
         assert!(!saver.is_dirty());
 
         let second = saver.flush_with(|| -> Result<(), String> {
@@ -1297,7 +1366,9 @@ mod tests {
         saver.mark_dirty();
         saver.clear_dirty();
         assert!(!saver.is_dirty());
-        assert!(saver.flush_with(|| -> Result<(), &str> { Ok(()) }).is_none());
+        assert!(saver
+            .flush_with(|| -> Result<(), &str> { Ok(()) })
+            .is_none());
 
         saver.mark_dirty();
         let err_res = saver.flush_with(|| -> Result<(), &str> { Err("disk full") });

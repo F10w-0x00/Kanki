@@ -1,6 +1,6 @@
 //! Thin Cairo, Pango, PangoCairo, and Fontconfig C-FFI bindings
-use std::ffi::{c_char, c_double, c_int, c_void};
 use super::gtk::GdkWindow;
+use std::ffi::{c_char, c_double, c_int, c_void};
 
 pub enum cairo_t {}
 pub enum PangoLayout {}

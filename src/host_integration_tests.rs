@@ -34,7 +34,9 @@ fn make_temp_dir(tag: &str) -> PathBuf {
 fn wal_len(col_path: &Path) -> u64 {
     let mut os = col_path.as_os_str().to_os_string();
     os.push("-wal");
-    fs::metadata(PathBuf::from(os)).map(|m| m.len()).unwrap_or(0)
+    fs::metadata(PathBuf::from(os))
+        .map(|m| m.len())
+        .unwrap_or(0)
 }
 
 #[test]
@@ -51,9 +53,15 @@ fn config_views_logger_and_bridge_pipeline_integration() {
     cfg.save().expect("atomic config save must succeed");
 
     let reloaded = AppConfig::load_from_path(cfg_path);
-    assert_eq!(reloaded.sync_server, "https://sync.example.orghkey=injected");
+    assert_eq!(
+        reloaded.sync_server,
+        "https://sync.example.orghkey=injected"
+    );
     assert!(!reloaded.sync_server.contains(['\r', '\n', '\0']));
-    assert!(reloaded.hkey.is_empty(), "injected hkey line must not exist");
+    assert!(
+        reloaded.hkey.is_empty(),
+        "injected hkey line must not exist"
+    );
     assert_eq!(
         reloaded.sync_endpoint_cache,
         "https://sync7.ankiweb.net/font_size_px=12"
@@ -235,7 +243,9 @@ fn anki_collection_review_undo_isolation_and_wal_integration() {
         builder.set_media_paths(&media_dir, &media_db);
         builder.set_tr(cached_rslib_i18n(UiLang::En));
         let mut col = builder.build().expect("seed collection");
-        let math = col.get_or_create_normal_deck("STEM::Math").expect("math deck");
+        let math = col
+            .get_or_create_normal_deck("STEM::Math")
+            .expect("math deck");
         let phys = col
             .get_or_create_normal_deck("STEM::Physics")
             .expect("phys deck");
@@ -247,7 +257,8 @@ fn anki_collection_review_undo_isolation_and_wal_integration() {
             .expect("basic notetype");
         for i in 1..=2 {
             let mut n1 = basic.new_note();
-            n1.set_field(0, format!("Math Q{} \\(x^{}\\)", i, i)).unwrap();
+            n1.set_field(0, format!("Math Q{} \\(x^{}\\)", i, i))
+                .unwrap();
             n1.set_field(1, format!("Math A{}", i)).unwrap();
             col.add_note(&mut n1, math.id).unwrap();
 
@@ -285,7 +296,11 @@ fn anki_collection_review_undo_isolation_and_wal_integration() {
         other => panic!("Expected RenderImmediate on enter_deck, got {:?}", other),
     };
     assert!(!svc.can_undo());
-    assert_eq!(wal_len(&col_path), 0, "WAL must be truncated after deck switch");
+    assert_eq!(
+        wal_len(&col_path),
+        0,
+        "WAL must be truncated after deck switch"
+    );
 
     // Rating c1 as Easy hits prefetch c2 and checkpoints WAL to 0 bytes
     match svc
