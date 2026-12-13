@@ -225,8 +225,9 @@ impl AnkiService {
         self.ui_lang = lang;
         if self.col.is_some() && !self.col_path.as_os_str().is_empty() {
             if let Err(e) = self.reopen_collection() {
-                eprintln!(
-                    "[ANKI] Warning: failed to reopen collection on language switch: {}",
+                crate::klog_warn!(
+                    "ANKI",
+                    "Failed to reopen collection on language switch: {}",
                     e
                 );
             }
@@ -305,7 +306,7 @@ impl AnkiService {
         self.media_dir = media_folder.to_path_buf();
         self.media_db = media_db.to_path_buf();
         self.clear_active_card();
-        println!("[ANKI] Opened collection {:?}", col_path);
+        crate::klog_info!("ANKI", "Opened collection {:?}", col_path);
         Ok(())
     }
 
@@ -321,11 +322,11 @@ impl AnkiService {
 
     pub fn close_collection(&mut self) {
         if let Err(e) = self.wal_checkpoint() {
-            eprintln!("[ANKI] ERROR WAL checkpoint before close: {}", e);
+            crate::klog_error!("ANKI", "WAL checkpoint before close failed: {}", e);
         }
         if let Some(col) = self.col.take() {
             if let Err(e) = col.close(None) {
-                eprintln!("[ANKI] ERROR closing collection: {:?}", e);
+                crate::klog_error!("ANKI", "Closing collection failed: {:?}", e);
             }
         }
         self.clear_active_card();
@@ -454,7 +455,7 @@ impl AnkiService {
                 false
             }
         };
-        println!("[ANKI] Selected deck {} (switched={})", deck_id, switched_deck);
+        crate::klog_info!("ANKI", "Selected deck {} (switched={})", deck_id, switched_deck);
         let adv = self.advance_after_mutation(None)?;
         if switched_deck {
             self.wal_checkpoint()?;
@@ -543,11 +544,12 @@ impl AnkiService {
                         LeechNotice::TaggedOnly
                     };
                     self.last_leech_notice = Some(notice);
-                    println!("[ANKI] Leech triggered on card {} ({:?})", active_cid.0, notice);
+                    crate::klog_info!("ANKI", "Leech triggered on card {} ({:?})", active_cid.0, notice);
                 }
                 self.clear_active_card();
-                println!(
-                    "[ANKI] Rated card {} as {} (ms={})",
+                crate::klog_info!(
+                    "ANKI",
+                    "Rated card {} as {} (ms={})",
                     active_cid.0,
                     rating_label(rating),
                     answer.milliseconds_taken
@@ -557,15 +559,18 @@ impl AnkiService {
                 Ok(adv)
             }
             Err(e) => {
-                eprintln!(
-                    "[ANKI] answer_card({}) failed ({:?}); refreshing stale queue...",
-                    active_cid.0, e
+                crate::klog_warn!(
+                    "ANKI",
+                    "answer_card({}) failed ({:?}); refreshing stale queue...",
+                    active_cid.0,
+                    e
                 );
                 match self.refresh_current_immediate() {
                     Ok(adv) => {
                         if let Err(cp_err) = self.wal_checkpoint() {
-                            eprintln!(
-                                "[ANKI] Warning: WAL checkpoint after rollover refresh failed: {}",
+                            crate::klog_warn!(
+                                "ANKI",
+                                "WAL checkpoint after rollover refresh failed: {}",
                                 cp_err
                             );
                         }
@@ -591,7 +596,7 @@ impl AnkiService {
                 .map_err(|e| format!("Undo failed: {:?}", e))?;
         }
         self.clear_active_card();
-        println!("[ANKI] Undo succeeded.");
+        crate::klog_info!("ANKI", "Undo succeeded.");
         // Undo always invalidates any prefetched slot -> force RenderImmediate
         let adv = self.advance_after_mutation(None)?;
         self.wal_checkpoint()?;
@@ -606,7 +611,7 @@ impl AnkiService {
                 .map_err(|e| format!("Bury card {} failed: {:?}", cid.0, e))?;
         }
         self.clear_active_card();
-        println!("[ANKI] Buried card {}", cid.0);
+        crate::klog_info!("ANKI", "Buried card {}", cid.0);
         let adv = self.advance_after_mutation(None)?;
         self.wal_checkpoint()?;
         Ok(adv)
@@ -620,7 +625,7 @@ impl AnkiService {
                 .map_err(|e| format!("Suspend card {} failed: {:?}", cid.0, e))?;
         }
         self.clear_active_card();
-        println!("[ANKI] Suspended card {}", cid.0);
+        crate::klog_info!("ANKI", "Suspended card {}", cid.0);
         let adv = self.advance_after_mutation(None)?;
         self.wal_checkpoint()?;
         Ok(adv)
@@ -638,7 +643,7 @@ impl AnkiService {
                 .map_err(|e| format!("Unbury deck {} failed: {:?}", cur_id.0, e))?;
         }
         self.clear_active_card();
-        println!("[ANKI] Unburied buried cards in current deck.");
+        crate::klog_info!("ANKI", "Unburied buried cards in current deck.");
         let adv = self.advance_after_mutation(None)?;
         self.wal_checkpoint()?;
         Ok(adv)
@@ -674,7 +679,7 @@ impl AnkiService {
                     info.have_sched_buried || info.have_user_buried,
                 ),
                 Err(e) => {
-                    eprintln!("[ANKI] Warning: congrats_info() failed: {:?}", e);
+                    crate::klog_warn!("ANKI", "congrats_info() failed: {:?}", e);
                     (0, 86_400, false)
                 }
             };

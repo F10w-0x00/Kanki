@@ -72,7 +72,7 @@ fn register_fontconfig_file(path: &Path) {
     if let Ok(c_path) = CString::new(path.to_string_lossy().as_bytes()) {
         unsafe {
             let ok = FcConfigAppFontAddFile(std::ptr::null_mut(), c_path.as_ptr());
-            println!("[FONT] Fontconfig register {:?} -> {}", path, ok != 0);
+            crate::klog_debug!("FONT", "Fontconfig register {:?} -> {}", path, ok != 0);
         }
     }
 }
@@ -106,7 +106,7 @@ pub fn register_app_fonts(views_dir: &Path, cfg: &AppConfig) -> String {
         for dir in STOCK_KINDLE_CJK_DIRS {
             let p = Path::new(dir);
             if p.exists() {
-                println!("[FONT] Using stock Kindle CJK font source {:?}", p);
+                crate::klog_info!("FONT", "Using stock Kindle CJK font source {:?}", p);
                 break;
             }
         }

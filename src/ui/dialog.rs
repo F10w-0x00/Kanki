@@ -230,8 +230,9 @@ pub unsafe fn run_choice_dialog(
     buttons: &[(&str, i32)],
 ) -> i32 {
     let Some(_modal_guard) = ModalGuard::try_enter(&CHOICE_DIALOG_OPEN) else {
-        eprintln!(
-            "[UI] Warning: nested run_choice_dialog({:?}) blocked while modal is active",
+        crate::klog_warn!(
+            "UI",
+            "Nested run_choice_dialog({:?}) blocked while modal is active",
             title
         );
         return RESP_CANCEL;

@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 1 | In Progress |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **32** | **32 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 2 | In Progress |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **33** | **33 / 39** |
 
 ---
 
@@ -235,7 +235,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `src/ui/{mod,dialog,bridge,deck_view,review_view,settings_view,focus_timer}.rs`, `src/ffi/gtk.rs`, `views/{card.html,card.js,mathjax/}`
   - **Acceptance Criteria**: `src/ui/mod.rs` drops below 900 LOC; `tools/test_mathjax_bundle.js` and `tools/check_es5.js` pass with pruned bundle; `views/mathjax/` shrinks by >= 100 KB.
 
-- [ ] **P2-2: Implement structured, timestamped, size-capped logging with zero PII leak**
+- [x] **P2-2: Implement structured, timestamped, size-capped logging with zero PII leak**
   - **Scope**: Add `src/log.rs` replacing all 51 raw `println!`/`eprintln!` calls with leveled (`ERROR`/`WARN`/`INFO`/`DEBUG`) timestamped logging. Redact/omit AnkiWeb email PII (`src/anki/sync.rs:186`) and localize `parse_endpoint_url` error (`src/anki/sync.rs:68`). Write active session logs to RAM (`/tmp/kanki.log`, capped at `512 KiB` ring) and flush/rotate to `/mnt/us/extensions/kanki/logs/kanki.log` (`kanki-dev/logs/kanki.log` in `--dev`) with `kanki.log.prev` rotation on error/exit (zero per-card flash writes, never wiping previous crash evidence on relaunch).
   - **Targets**: `src/log.rs`, `src/lib.rs`, `src/anki/{mod,sync}.rs`, `src/config.rs`, `src/ui/*`, `tools/deploy_to_kindle.py`
   - **Acceptance Criteria**: `rg "println!|eprintln!" src/` returns 0 non-test calls outside `src/log.rs`; unit test verifies timestamp format, `512 KiB` size cap, `kanki.log.prev` rotation, and zero email strings in login log output.

@@ -162,8 +162,9 @@ impl ReviewView {
         // Lock WebKitGTK 1.0 to DOCUMENT_VIEWER cache model & strip browser-only features
         // so single-process RSS stays minimal and no cache/DB writes hit /mnt/us eMMC flash.
         webkit_set_cache_model(WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
-        println!(
-            "[REVIEW] WebKitGTK 1.0 cache model -> DOCUMENT_VIEWER (active={})",
+        crate::klog_info!(
+            "REVIEW",
+            "WebKitGTK 1.0 cache model -> DOCUMENT_VIEWER (active={})",
             webkit_get_cache_model()
         );
         let webview = webkit_web_view_new();
@@ -252,8 +253,9 @@ impl ReviewView {
         }
         self.card_uri_loaded = true;
         if let Ok(c_uri) = CString::new(self.card_uri.as_str()) {
-            println!(
-                "[REVIEW] Loading resident card canvas (deferred warm-up): {}",
+            crate::klog_info!(
+                "REVIEW",
+                "Loading resident card canvas (deferred warm-up): {}",
                 self.card_uri
             );
             webkit_web_view_load_uri(self.webview, c_uri.as_ptr());
@@ -664,8 +666,9 @@ pub unsafe fn exec_card_script(webview: *mut GtkWidget, script: &str) {
     match CString::new(script) {
         Ok(c_script) => webkit_web_view_execute_script(webview, c_script.as_ptr()),
         Err(e) => {
-            eprintln!(
-                "[CARD] ERROR dropping JS script containing interior NUL byte at offset {} (len={}): {}",
+            crate::klog_error!(
+                "CARD",
+                "Dropping JS script containing interior NUL byte at offset {} (len={}): {}",
                 e.nul_position(),
                 script.len(),
                 e

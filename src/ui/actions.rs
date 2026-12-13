@@ -218,7 +218,7 @@ pub(super) fn handle_review_action(action: ReviewAction) {
                 let cp_err = match app.anki.wal_checkpoint() {
                     Ok(()) => None,
                     Err(e) => {
-                        eprintln!("[ANKI] ERROR WAL checkpoint on BackToDecks: {}", e);
+                        crate::klog_error!("ANKI", "WAL checkpoint on BackToDecks failed: {}", e);
                         Some(e)
                     }
                 };
@@ -306,7 +306,7 @@ pub(super) fn handle_review_action(action: ReviewAction) {
                         }
                     }
                     Err(e) => {
-                        eprintln!("[ANKI] rate_card error: {}", e);
+                        crate::klog_error!("ANKI", "rate_card error: {}", e);
                         show_review_notice(lang.err_rate_failed(), 4000);
                     }
                 }
@@ -316,7 +316,7 @@ pub(super) fn handle_review_action(action: ReviewAction) {
             let res = with_app(|app| app.anki.undo());
             match res {
                 Some(Ok(adv)) => apply_advance_result(adv),
-                Some(Err(e)) => eprintln!("[ANKI] undo error: {}", e),
+                Some(Err(e)) => crate::klog_error!("ANKI", "undo error: {}", e),
                 None => {}
             }
         }
@@ -366,7 +366,7 @@ pub(super) fn handle_review_action(action: ReviewAction) {
                             }
                         }
                         Some(Err(e)) => {
-                            eprintln!("[ANKI] bury_current error: {}", e);
+                            crate::klog_error!("ANKI", "bury_current error: {}", e);
                             with_app(|app| {
                                 app.anki.resume_card_timer();
                                 unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
@@ -387,7 +387,7 @@ pub(super) fn handle_review_action(action: ReviewAction) {
                             }
                         }
                         Some(Err(e)) => {
-                            eprintln!("[ANKI] suspend_current error: {}", e);
+                            crate::klog_error!("ANKI", "suspend_current error: {}", e);
                             with_app(|app| {
                                 app.anki.resume_card_timer();
                                 unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
@@ -408,7 +408,7 @@ pub(super) fn handle_review_action(action: ReviewAction) {
                             }
                         }
                         Some(Err(e)) => {
-                            eprintln!("[ANKI] unbury_current_deck error: {}", e);
+                            crate::klog_error!("ANKI", "unbury_current_deck error: {}", e);
                             with_app(|app| {
                                 app.anki.resume_card_timer();
                                 unsafe { app.review_view.timer.resume(on_focus_timer_tick) };
@@ -476,7 +476,7 @@ pub(super) unsafe fn handle_settings_action(action: SettingsAction) {
                 let msg = match app.config.save() {
                     Ok(()) => app.config.language.msg_server_saved(),
                     Err(e) => {
-                        eprintln!("[CONFIG] ERROR save server failed: {}", e);
+                        crate::klog_error!("CONFIG", "Save server failed: {}", e);
                         app.config.language.err_config_save()
                     }
                 };
@@ -496,7 +496,7 @@ pub(super) unsafe fn handle_settings_action(action: SettingsAction) {
                 let msg = match app.config.save() {
                     Ok(()) => app.config.language.msg_signed_out(),
                     Err(e) => {
-                        eprintln!("[CONFIG] ERROR save logout failed: {}", e);
+                        crate::klog_error!("CONFIG", "Save logout failed: {}", e);
                         app.config.language.err_config_save()
                     }
                 };
@@ -551,7 +551,7 @@ pub(super) unsafe fn handle_settings_action(action: SettingsAction) {
                 let save_status = match app.config.save() {
                     Ok(()) => None,
                     Err(e) => {
-                        eprintln!("[CONFIG] ERROR save language failed: {}", e);
+                        crate::klog_error!("CONFIG", "Save language failed: {}", e);
                         Some(app.config.language.err_config_save())
                     }
                 };
@@ -560,7 +560,7 @@ pub(super) unsafe fn handle_settings_action(action: SettingsAction) {
                     .sync_language_preserving_entries(&app.config, save_status);
                 app.deck_view.queue_redraw_all();
                 app.review_view.queue_redraw_bars();
-                println!("[CONFIG] Switched UI language -> {}", new_lang.as_code());
+                crate::klog_info!("CONFIG", "Switched UI language -> {}", new_lang.as_code());
                 (app.window, true)
             });
             if let Some((window, changed)) = res {

@@ -106,6 +106,7 @@ def main():
     target_sh = os.path.join(ext_dir, "kanki.sh")
     sh_content = (
         "#!/bin/bash\n"
+        "SCRIPT_DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n"
         "export DISPLAY=:0\n"
         "export HOME=/mnt/us\n"
         "if [ -z \"${TZ:-}\" ]; then\n"
@@ -118,12 +119,13 @@ def main():
         "fi\n"
         "export XDG_CACHE_HOME=/tmp/kanki_xdg/cache\n"
         "export XDG_DATA_HOME=/tmp/kanki_xdg/data\n"
-        "export SQLITE_TMPDIR=/mnt/us/extensions/kanki/.tmp\n"
+        "export SQLITE_TMPDIR=\"$SCRIPT_DIR/.tmp\"\n"
+        "export KANKI_LOG_DIR=\"$SCRIPT_DIR/logs\"\n"
         "rm -rf \"$SQLITE_TMPDIR\"\n"
-        "mkdir -p \"$XDG_CACHE_HOME\" \"$XDG_DATA_HOME\" \"$SQLITE_TMPDIR\" /mnt/us/extensions/kanki/logs\n"
-        "cd /mnt/us/extensions/kanki\n"
+        "mkdir -p \"$XDG_CACHE_HOME\" \"$XDG_DATA_HOME\" \"$SQLITE_TMPDIR\" \"$KANKI_LOG_DIR\"\n"
+        "cd \"$SCRIPT_DIR\"\n"
         "chmod +x kanki-armel\n"
-        "exec ./kanki-armel > /mnt/us/extensions/kanki/logs/kanki.log 2>&1\n"
+        "exec ./kanki-armel > /tmp/kanki_stdio.log 2>&1\n"
     )
     with open(target_sh, "w", newline="\n", encoding="utf-8") as f:
         f.write(sh_content)

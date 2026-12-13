@@ -39,9 +39,11 @@ pub(super) fn ensure_sqlite_tmpdir_exists() {
         let trimmed = dir.trim();
         if !trimmed.is_empty() && trimmed != "/" && trimmed != "/tmp" {
             if let Err(e) = std::fs::create_dir_all(trimmed) {
-                eprintln!(
-                    "[HOST] Warning: failed to create SQLITE_TMPDIR {:?}: {}",
-                    trimmed, e
+                crate::klog_warn!(
+                    "HOST",
+                    "Failed to create SQLITE_TMPDIR {:?}: {}",
+                    trimmed,
+                    e
                 );
             }
         }
@@ -101,7 +103,7 @@ pub(super) fn shutdown_cleanly() {
         app.sync_rx = None;
         if app.anki.is_open() {
             if let Err(e) = app.anki.wal_checkpoint() {
-                eprintln!("[ANKI] ERROR WAL checkpoint during shutdown: {}", e);
+                crate::klog_error!("ANKI", "WAL checkpoint during shutdown failed: {}", e);
             }
             app.anki.close_collection();
         }
@@ -110,7 +112,7 @@ pub(super) fn shutdown_cleanly() {
     });
     if let Some((watcher, sync_join)) = cleanup {
         if let Some(handle) = sync_join {
-            println!("[HOST] Waiting for cancelled sync worker to exit cleanly...");
+            crate::klog_info!("HOST", "Waiting for cancelled sync worker to exit cleanly...");
             let _ = handle.join();
         }
         if let Some(mut w) = watcher {
@@ -119,6 +121,7 @@ pub(super) fn shutdown_cleanly() {
     }
     cleanup_sqlite_tmpdir();
     crate::posix::close_signal_pipe();
+    crate::log::flush_to_persistent();
     unsafe { gtk_main_quit() };
 }
 
@@ -133,8 +136,9 @@ pub(super) unsafe extern "C" fn on_signal_pipe_ready(
     })
     .flatten();
     let sig = fd.map(crate::posix::drain_signal_pipe).unwrap_or(0);
-    println!(
-        "[SIGNAL] Received {} (sig={}); checkpointing DB and exiting cleanly...",
+    crate::klog_info!(
+        "SIGNAL",
+        "Received {} (sig={}); checkpointing DB and exiting cleanly...",
         crate::posix::signal_name(sig),
         sig
     );
@@ -157,16 +161,22 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                     app.review_view.timer.hide();
                     app.anki.pause_card_timer();
                     if app.anki.is_open() {
-                        println!(
-                            "[LIFECYCLE] Suspending storage (sleep/USB): checkpointing & closing DB..."
+                        crate::klog_info!(
+                            "LIFECYCLE",
+                            "Suspending storage (sleep/USB): checkpointing & closing DB..."
                         );
                         if let Err(e) = app.anki.wal_checkpoint() {
-                            eprintln!("[LIFECYCLE] ERROR WAL checkpoint before suspend: {}", e);
+                            crate::klog_error!(
+                                "LIFECYCLE",
+                                "WAL checkpoint before suspend failed: {}",
+                                e
+                            );
                         }
                         app.anki.close_collection();
                         app.storage_suspended = true;
                     }
                 });
+                crate::log::flush_to_persistent();
             }
             DeviceLifecycleEvent::ResumeStorage => {
                 let resume_adv = with_app(|app| {
@@ -176,13 +186,14 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                     let (col_path, media_dir, media_db) =
                         app.config.get_resolved_collection_paths();
                     if !col_path.exists() {
-                        println!(
-                            "[LIFECYCLE] Storage resumed, collection not yet present at {:?}",
+                        crate::klog_info!(
+                            "LIFECYCLE",
+                            "Storage resumed, collection not yet present at {:?}",
                             col_path
                         );
                         return None;
                     }
-                    println!("[LIFECYCLE] Storage resumed: reopening {:?}...", col_path);
+                    crate::klog_info!("LIFECYCLE", "Storage resumed: reopening {:?}...", col_path);
                     match app.anki.open_collection(&col_path, &media_dir, &media_db) {
                         Ok(()) => {
                             app.storage_suspended = false;
@@ -200,8 +211,9 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                                 match app.anki.refresh_current_immediate() {
                                     Ok(adv) => Some(adv),
                                     Err(e) => {
-                                        eprintln!(
-                                            "[LIFECYCLE] Warning: failed to refresh active card after wake: {}",
+                                        crate::klog_warn!(
+                                            "LIFECYCLE",
+                                            "Failed to refresh active card after wake: {}",
                                             e
                                         );
                                         None
@@ -212,8 +224,9 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                             }
                         }
                         Err(e) => {
-                            eprintln!(
-                                "[LIFECYCLE] ERROR reopening collection after wake: {}",
+                            crate::klog_error!(
+                                "LIFECYCLE",
+                                "Reopening collection after wake failed: {}",
                                 e
                             );
                             None
@@ -295,7 +308,7 @@ unsafe fn reopen_collection_and_refresh_decks() {
         let (col_path, media_dir, media_db) = app.config.get_resolved_collection_paths();
         if col_path.exists() {
             if let Err(e) = app.anki.open_collection(&col_path, &media_dir, &media_db) {
-                eprintln!("[SYNC] Failed to reopen collection after sync: {}", e);
+                crate::klog_error!("SYNC", "Failed to reopen collection after sync: {}", e);
             } else if let Ok(data) = app.anki.get_deck_list_data() {
                 app.deck_view.state.set_data(
                     data.decks,
@@ -365,7 +378,7 @@ unsafe extern "C" fn on_login_done_idle(_data: gpointer) -> gboolean {
                         }
                     }
                     Err(e) => {
-                        eprintln!("[CONFIG] ERROR save login token failed: {}", e);
+                        crate::klog_error!("CONFIG", "Save login token failed: {}", e);
                         let err_msg = app.config.language.err_config_save();
                         app.settings_view.sync_from_config(&app.config, Some(err_msg));
                         None
@@ -456,13 +469,15 @@ unsafe extern "C" fn on_sync_done_idle(_data: gpointer) -> gboolean {
                         if app.endpoint_fallback.record_error(has_cached)
                             && app.config.clear_sync_endpoint_cache()
                         {
-                            println!(
-                                "[SYNC] Repeated errors on cached shard; falling back to {:?}",
+                            crate::klog_warn!(
+                                "SYNC",
+                                "Repeated errors on cached shard; falling back to {:?}",
                                 app.config.effective_sync_server()
                             );
                             if let Err(save_err) = app.config.save() {
-                                eprintln!(
-                                    "[CONFIG] ERROR saving endpoint fallback reset: {}",
+                                crate::klog_error!(
+                                    "CONFIG",
+                                    "Saving endpoint fallback reset failed: {}",
                                     save_err
                                 );
                             }
@@ -474,7 +489,7 @@ unsafe extern "C" fn on_sync_done_idle(_data: gpointer) -> gboolean {
                     if let Some(reset_msg) = fallback_msg {
                         show_deck_banner(reset_msg, Some(6000));
                     } else if !err.is_empty() {
-                        eprintln!("[SYNC] UI banner error: {}", err);
+                        crate::klog_error!("SYNC", "UI banner error: {}", err);
                         show_deck_banner(&err, Some(6000));
                     }
                 }
@@ -528,10 +543,10 @@ fn persist_redirected_endpoint(new_endpoint: Option<String>) {
         if !trimmed.is_empty() {
             let save_err_banner = with_app(|app| {
                 if app.config.sync_endpoint_cache != trimmed {
-                    println!("[SYNC] Persisting redirected sync endpoint: {}", trimmed);
+                    crate::klog_info!("SYNC", "Persisting redirected sync endpoint: {}", trimmed);
                     app.config.sync_endpoint_cache = trimmed;
                     if let Err(e) = app.config.save() {
-                        eprintln!("[CONFIG] ERROR persisting redirected endpoint: {}", e);
+                        crate::klog_error!("CONFIG", "Persisting redirected endpoint failed: {}", e);
                         return Some(app.config.language.err_config_save());
                     }
                 }

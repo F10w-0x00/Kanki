@@ -108,13 +108,14 @@ where
 }
 
 pub fn run_application() {
-    println!("====================================================");
-    println!(" Kanki — Native GTK2/Cairo + MathJax Host           ");
-    println!(" Target: Kindle Paperwhite 3 (1072x1448 @ 300 PPI)  ");
-    println!("====================================================");
+    crate::log::init_runtime_logger();
+    crate::klog_info!(
+        "HOST",
+        "Starting Kanki — Native GTK2/Cairo + MathJax Host (Kindle PW3 1072x1448 @ 300 PPI)"
+    );
 
     if let Err(e) = crate::posix::install_sigchld_auto_reap() {
-        eprintln!("[HOST] Warning: {}", e);
+        crate::klog_warn!("HOST", "SIGCHLD auto-reap install warning: {}", e);
     }
     lifecycle::ensure_sqlite_tmpdir_exists();
 
@@ -124,16 +125,17 @@ pub fn run_application() {
     let mut anki = AnkiService::new();
     anki.set_ui_lang(config.language);
 
-    println!("[HOST] Collection path: {:?}", col_path);
+    crate::klog_info!("HOST", "Collection path: {:?}", col_path);
     if let Some(ref err) = clock_err {
-        eprintln!("[HOST] FATAL system clock check failed: {}", err);
+        crate::klog_error!("HOST", "FATAL system clock check failed: {}", err);
     } else if col_path.exists() {
         if let Err(e) = anki.open_collection(&col_path, &media_path, &media_db_path) {
-            eprintln!("[ANKI] Warning: could not open collection: {}", e);
+            crate::klog_warn!("ANKI", "Could not open collection: {}", e);
         }
     } else {
-        println!(
-            "[ANKI] Collection not found at {:?}; waiting for sync or test DB.",
+        crate::klog_info!(
+            "ANKI",
+            "Collection not found at {:?}; waiting for sync or test DB.",
             col_path
         );
     }
@@ -268,8 +270,9 @@ pub fn run_application() {
         gtk_widget_show_all(window);
         gtk_notebook_set_current_page(notebook, PAGE_DECKS);
         if let Some(err) = clock_err {
-            eprintln!(
-                "[HOST] Showing system clock error dialog and exiting cleanly: {}",
+            crate::klog_error!(
+                "HOST",
+                "Showing system clock error dialog and exiting cleanly: {}",
                 err
             );
             let lang = with_app_ref(|app| app.config.language).unwrap_or_default();
@@ -283,7 +286,8 @@ pub fn run_application() {
             APP.with(|cell| {
                 *cell.borrow_mut() = None;
             });
-            println!("[HOST] Exited cleanly after pre-1970 RTC guard.");
+            crate::klog_info!("HOST", "Exited cleanly after pre-1970 RTC guard.");
+            crate::log::flush_to_persistent();
             return;
         }
         // Register POSIX SIGTERM/SIGINT/SIGHUP self-pipe into GLib main loop
@@ -302,13 +306,14 @@ pub fn run_application() {
                         app.signal_pipe_fd = Some(sig_fd);
                         app.signal_watch_id = Some(watch_id);
                     });
-                    println!(
-                        "[HOST] POSIX signal self-pipe attached to GLib loop (fd={}).",
+                    crate::klog_info!(
+                        "HOST",
+                        "POSIX signal self-pipe attached to GLib loop (fd={}).",
                         sig_fd
                     );
                 }
             }
-            Err(e) => eprintln!("[HOST] Warning: {}", e),
+            Err(e) => crate::klog_warn!("HOST", "POSIX signal pipe warning: {}", e),
         }
 
         // Start Kindle LIPC powerd/volumd sleep & USB unmount watchers (no-op off-device)
@@ -319,10 +324,11 @@ pub fn run_application() {
 
         // Clean cold-start GC16 flash after Xorg settles initial Deck Browser (avoids EPDC collision)
         schedule_clean_refresh(450);
-        println!("[HOST] Native GTK2/Cairo window shown. Entering gtk_main()...");
+        crate::klog_info!("HOST", "Native GTK2/Cairo window shown. Entering gtk_main()...");
         gtk_main();
         lifecycle::shutdown_cleanly();
-        println!("[HOST] Cleanly exited gtk_main().");
+        crate::klog_info!("HOST", "Cleanly exited gtk_main().");
+        crate::log::flush_to_persistent();
     }
 }
 
@@ -375,7 +381,7 @@ pub(super) fn flush_pending_config_save_in(app: &mut AppController) {
         }
     }
     if let Some(Err(e)) = app.config_saver.flush_with(|| app.config.save()) {
-        eprintln!("[CONFIG] ERROR debounced config save failed: {}", e);
+        crate::klog_error!("CONFIG", "Debounced config save failed: {}", e);
         let err_msg = app.config.language.err_config_save();
         unsafe {
             app.settings_view
@@ -616,7 +622,7 @@ pub(super) fn apply_advance_result(res: AdvanceResult) {
     if let Some((notebook, script, defer_switch)) = post {
         // Release APP RefCell borrow BEFORE switching notebook pages to avoid re-entrant borrow conflicts.
         if defer_switch {
-            println!("[EINK] Deferring PAGE_REVIEW switch until RENDER_DONE completes.");
+            crate::klog_debug!("EINK", "Deferring PAGE_REVIEW switch until RENDER_DONE completes.");
             run_card_js(&script);
         } else {
             unsafe { gtk_notebook_set_current_page(notebook, PAGE_REVIEW) };

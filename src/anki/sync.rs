@@ -528,12 +528,20 @@ pub fn normalize_endpoint(endpoint: Option<&str>) -> Option<String> {
 /// Parse & validate endpoint URL matching official Anki's `TryFrom<SyncAuth>` (`.join("./")` guard
 /// ensures `base.join("sync/")` inside `anki::sync` never panics or drops path segments).
 pub fn parse_endpoint_url(endpoint: Option<&str>) -> Result<Option<reqwest::Url>, String> {
+    parse_endpoint_url_localized(endpoint, UiLang::En)
+}
+
+/// Localized variant of `parse_endpoint_url()` returning an English or Chinese error message.
+pub fn parse_endpoint_url_localized(
+    endpoint: Option<&str>,
+    lang: UiLang,
+) -> Result<Option<reqwest::Url>, String> {
     let Some(url_str) = normalize_endpoint(endpoint) else {
         return Ok(None);
     };
     let parsed = reqwest::Url::parse(&url_str)
         .and_then(|u| u.join("./"))
-        .map_err(|e| format!("同步服务器地址无效: {}", e))?;
+        .map_err(|e| lang.err_invalid_server_detail(&e.to_string()))?;
     Ok(Some(parsed))
 }
 
@@ -635,7 +643,7 @@ async fn login_with_redirects(
                     .ok()
                     .flatten()
                     .ok_or_else(|| AnkiError::from(http_err))?;
-                println!("[SYNC] Login followed 308 redirect -> {}", next_url);
+                crate::klog_info!("SYNC", "Login followed 308 redirect -> {}", next_url);
                 redirected_to = Some(next_url.to_string());
                 endpoint = Some(next_url);
             }
@@ -701,7 +709,7 @@ async fn stream_download_to_file_with_redirects(
         if resp.status().as_u16() == HTTP_STATUS_PERMANENT_REDIRECT {
             if hop < MAX_REDIRECT_HOPS {
                 if let Some(next_url) = extract_redirect_location(&resp) {
-                    println!("[SYNC] FullDownload followed 308 redirect -> {}", next_url);
+                    crate::klog_info!("SYNC", "FullDownload followed 308 redirect -> {}", next_url);
                     redirected_to = Some(next_url.to_string());
                     cur_auth.endpoint = Some(next_url);
                     continue;
@@ -867,7 +875,7 @@ async fn stream_upload_from_file_with_redirects(
         if resp.status().as_u16() == HTTP_STATUS_PERMANENT_REDIRECT {
             if hop < MAX_REDIRECT_HOPS {
                 if let Some(next_url) = extract_redirect_location(&resp) {
-                    println!("[SYNC] FullUpload followed 308 redirect -> {}", next_url);
+                    crate::klog_info!("SYNC", "FullUpload followed 308 redirect -> {}", next_url);
                     redirected_to = Some(next_url.to_string());
                     cur_auth.endpoint = Some(next_url);
                     continue;
@@ -1029,10 +1037,10 @@ fn run_login_blocking(
         return LoginOutcome::Error(lang.err_empty_credentials().to_string());
     }
 
-    let endpoint_url = match parse_endpoint_url(Some(&sync_server)) {
+    let endpoint_url = match parse_endpoint_url_localized(Some(&sync_server), lang) {
         Ok(u) => u,
         Err(msg) => {
-            eprintln!("[SYNC] ERROR invalid login endpoint {:?}: {}", sync_server, msg);
+            crate::klog_error!("SYNC", "Invalid login endpoint {:?}: {}", sync_server, msg);
             return LoginOutcome::Error(lang.err_invalid_server().to_string());
         }
     };
@@ -1045,7 +1053,7 @@ fn run_login_blocking(
     let client = match build_sync_client(Some(Duration::from_secs(30))) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("[SYNC] ERROR login client build: {:?}", e);
+            crate::klog_error!("SYNC", "Login client build failed: {:?}", e);
             return LoginOutcome::Error(lang.err_http_client().to_string());
         }
     };
@@ -1056,15 +1064,13 @@ fn run_login_blocking(
     {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[SYNC] ERROR login runtime build: {:?}", e);
+            crate::klog_error!("SYNC", "Login runtime build failed: {:?}", e);
             return LoginOutcome::Error(lang.err_runtime().to_string());
         }
     };
 
-    println!(
-        "[SYNC] Background login started for user: {} (endpoint={})",
-        user, endpoint_label
-    );
+    let login_log = crate::log::format_login_start_message(user, &endpoint_label);
+    crate::klog_info!("SYNC", "{}", login_log);
     let login_res = rt.block_on(async {
         login_with_redirects(user, pass.as_str(), endpoint_url, client).await
     });
@@ -1072,7 +1078,7 @@ fn run_login_blocking(
 
     match login_res {
         Ok((hkey, new_endpoint)) => {
-            println!("[SYNC] Background login succeeded (hkey len={})", hkey.len());
+            crate::klog_info!("SYNC", "Background login succeeded (hkey len={})", hkey.len());
             LoginOutcome::Success {
                 hkey,
                 sync_server: sanitize_ini_value(&sync_server),
@@ -1080,7 +1086,7 @@ fn run_login_blocking(
             }
         }
         Err(e) => {
-            eprintln!("[SYNC] ERROR login failed: {:?}", e);
+            crate::klog_error!("SYNC", "Login failed: {:?}", e);
             LoginOutcome::Error(format_sync_error(lang, lang.action_login_failed(), &e))
         }
     }
@@ -1183,9 +1189,11 @@ pub(crate) fn verify_and_install_temp_collection(
         };
         if let Ok(dir) = fs::File::open(dir_path) {
             if let Err(e) = dir.sync_all() {
-                eprintln!(
-                    "[SYNC] Warning: parent dir fsync failed for {:?}: {}",
-                    dir_path, e
+                crate::klog_warn!(
+                    "SYNC",
+                    "Parent dir fsync failed for {:?}: {}",
+                    dir_path,
+                    e
                 );
             }
         }
@@ -1305,10 +1313,10 @@ fn run_sync_blocking(
         return SyncOutcome::Error(lang.msg_login_required().to_string());
     }
 
-    let endpoint_url = match parse_endpoint_url(Some(&sync_server)) {
+    let endpoint_url = match parse_endpoint_url_localized(Some(&sync_server), lang) {
         Ok(u) => u,
         Err(msg) => {
-            eprintln!("[SYNC] ERROR invalid endpoint {:?}: {}", sync_server, msg);
+            crate::klog_error!("SYNC", "Invalid endpoint {:?}: {}", sync_server, msg);
             return SyncOutcome::Error(lang.err_invalid_server().to_string());
         }
     };
@@ -1328,7 +1336,7 @@ fn run_sync_blocking(
     let client = match build_sync_client(None) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("[SYNC] ERROR sync client build: {:?}", e);
+            crate::klog_error!("SYNC", "Sync client build failed: {:?}", e);
             return SyncOutcome::Error(lang.err_http_client().to_string());
         }
     };
@@ -1339,7 +1347,7 @@ fn run_sync_blocking(
     {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[SYNC] ERROR sync runtime build: {:?}", e);
+            crate::klog_error!("SYNC", "Sync runtime build failed: {:?}", e);
             return SyncOutcome::Error(lang.err_runtime().to_string());
         }
     };
@@ -1348,14 +1356,15 @@ fn run_sync_blocking(
     // can be recovered from cloud, streams straight to disk in 64 KiB chunks, follows 308 redirects,
     // and unlinks stale `-wal`/`-shm` before atomic swap.
     if mode == SyncMode::FullDownload {
-        println!(
-            "[SYNC] Starting streaming full_download (cloud -> Kindle, corrupt-DB safe, endpoint={})...",
+        crate::klog_info!(
+            "SYNC",
+            "Starting streaming full_download (cloud -> Kindle, corrupt-DB safe, endpoint={})...",
             endpoint_label
         );
         if let Some(parent) = col_path.parent() {
             if !parent.as_os_str().is_empty() {
                 if let Err(e) = fs::create_dir_all(parent) {
-                    eprintln!("[SYNC] ERROR creating collection dir {:?}: {}", parent, e);
+                    crate::klog_error!("SYNC", "Creating collection dir {:?} failed: {}", parent, e);
                     return SyncOutcome::Error(format!("{}: {}", lang.action_download_failed(), e));
                 }
             }
@@ -1368,15 +1377,17 @@ fn run_sync_blocking(
         return match download_res {
             Err(()) => {
                 cleanup_temp_collection(&tmp_path);
-                println!("[SYNC] full_download cancelled by user/shutdown");
+                crate::klog_info!("SYNC", "full_download cancelled by user/shutdown");
                 SyncOutcome::Cancelled
             }
             Ok(Ok((bytes_written, new_endpoint))) => {
                 match verify_and_install_temp_collection(&col_path, &tmp_path) {
                     Ok(()) => {
-                        println!(
-                            "[SYNC] full_download succeeded ({} bytes streamed, endpoint={})",
-                            bytes_written, endpoint_label
+                        crate::klog_info!(
+                            "SYNC",
+                            "full_download succeeded ({} bytes streamed, endpoint={})",
+                            bytes_written,
+                            endpoint_label
                         );
                         SyncOutcome::Success {
                             message: lang.banner_download_done().to_string(),
@@ -1384,9 +1395,11 @@ fn run_sync_blocking(
                         }
                     }
                     Err(e) => {
-                        eprintln!(
-                            "[SYNC] ERROR installing full_download (endpoint={}): {}",
-                            endpoint_label, e
+                        crate::klog_error!(
+                            "SYNC",
+                            "Installing full_download failed (endpoint={}): {}",
+                            endpoint_label,
+                            e
                         );
                         SyncOutcome::Error(format!("{}: {}", lang.action_download_failed(), e))
                     }
@@ -1394,9 +1407,11 @@ fn run_sync_blocking(
             }
             Ok(Err(anki_err)) => {
                 cleanup_temp_collection(&tmp_path);
-                eprintln!(
-                    "[SYNC] ERROR full_download failed (endpoint={}): {:?}",
-                    endpoint_label, anki_err
+                crate::klog_error!(
+                    "SYNC",
+                    "full_download failed (endpoint={}): {:?}",
+                    endpoint_label,
+                    anki_err
                 );
                 SyncOutcome::Error(format_sync_error(
                     lang,
@@ -1413,22 +1428,27 @@ fn run_sync_blocking(
     let mut col = match builder.build() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("[SYNC] ERROR open collection {:?}: {:?}", col_path, e);
+            crate::klog_error!("SYNC", "Open collection {:?} failed: {:?}", col_path, e);
             return SyncOutcome::Error(lang.err_open_db().to_string());
         }
     };
     if let Err(e) = configure_sqlite_pragmas(&col) {
-        eprintln!("[SYNC] ERROR configure SQLite pragmas: {}", e);
+        crate::klog_error!("SYNC", "Configure SQLite pragmas failed: {}", e);
         if let Err(ce) = col.close(None) {
-            eprintln!("[SYNC] ERROR closing collection after pragma failure: {:?}", ce);
+            crate::klog_error!(
+                "SYNC",
+                "Closing collection after pragma failure failed: {:?}",
+                ce
+            );
         }
         return SyncOutcome::Error(lang.err_open_db().to_string());
     }
 
     match mode {
         SyncMode::Normal => {
-            println!(
-                "[SYNC] Starting DB-only normal_sync (0 media downloads, endpoint={})...",
+            crate::klog_info!(
+                "SYNC",
+                "Starting DB-only normal_sync (0 media downloads, endpoint={})...",
                 endpoint_label
             );
             let res = rt.block_on(run_cancellable(
@@ -1440,15 +1460,15 @@ fn run_sync_blocking(
             }
             let checkpoint_res = checkpoint_collection_wal(&col);
             if let Err(ref e) = checkpoint_res {
-                eprintln!("[SYNC] ERROR WAL checkpoint after normal_sync: {}", e);
+                crate::klog_error!("SYNC", "WAL checkpoint after normal_sync failed: {}", e);
             }
             if let Err(e) = col.close(None) {
-                eprintln!("[SYNC] ERROR closing collection after normal_sync: {:?}", e);
+                crate::klog_error!("SYNC", "Closing collection after normal_sync failed: {:?}", e);
             }
 
             match res {
                 Err(()) => {
-                    println!("[SYNC] normal_sync cancelled by user/shutdown");
+                    crate::klog_info!("SYNC", "normal_sync cancelled by user/shutdown");
                     SyncOutcome::Cancelled
                 }
                 Ok(Ok(out)) => {
@@ -1459,9 +1479,12 @@ fn run_sync_blocking(
                             cp_err
                         ));
                     }
-                    println!(
-                        "[SYNC] normal_sync done: required={:?} host_num={} new_endpoint={:?}",
-                        out.required, out.host_number, out.new_endpoint
+                    crate::klog_info!(
+                        "SYNC",
+                        "normal_sync done: required={:?} host_num={} new_endpoint={:?}",
+                        out.required,
+                        out.host_number,
+                        out.new_endpoint
                     );
                     let new_endpoint = out.new_endpoint;
                     match out.required {
@@ -1485,9 +1508,11 @@ fn run_sync_blocking(
                     }
                 }
                 Ok(Err(e)) => {
-                    eprintln!(
-                        "[SYNC] ERROR normal_sync failed (endpoint={}): {:?}",
-                        endpoint_label, e
+                    crate::klog_error!(
+                        "SYNC",
+                        "normal_sync failed (endpoint={}): {:?}",
+                        endpoint_label,
+                        e
                     );
                     SyncOutcome::Error(format_sync_error(lang, lang.action_sync_failed(), &e))
                 }
@@ -1497,27 +1522,29 @@ fn run_sync_blocking(
             unreachable!("SyncMode::FullDownload is handled prior to opening local DB")
         }
         SyncMode::FullUpload => {
-            println!(
-                "[SYNC] Starting full_upload (Kindle -> cloud, endpoint={})...",
+            crate::klog_info!(
+                "SYNC",
+                "Starting full_upload (Kindle -> cloud, endpoint={})...",
                 endpoint_label
             );
             if let Err(prep_err) = prepare_collection_for_upload(&col) {
-                eprintln!("[SYNC] ERROR pre-upload prepare failed: {}", prep_err);
+                crate::klog_error!("SYNC", "Pre-upload prepare failed: {}", prep_err);
                 let _ = col.close(None);
                 return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), prep_err));
             }
             if let Err(cp_err) = checkpoint_collection_wal(&col) {
-                eprintln!("[SYNC] ERROR pre-upload WAL checkpoint failed: {}", cp_err);
+                crate::klog_error!("SYNC", "Pre-upload WAL checkpoint failed: {}", cp_err);
                 if let Err(close_err) = col.close(None) {
-                    eprintln!(
-                        "[SYNC] ERROR closing collection after checkpoint failure: {:?}",
+                    crate::klog_error!(
+                        "SYNC",
+                        "Closing collection after checkpoint failure failed: {:?}",
                         close_err
                     );
                 }
                 return SyncOutcome::Error(format!("{}: {}", lang.action_upload_failed(), cp_err));
             }
             if let Err(close_err) = col.close(Some(SchemaVersion::V18)) {
-                eprintln!("[SYNC] ERROR closing collection for upload: {:?}", close_err);
+                crate::klog_error!("SYNC", "Closing collection for upload failed: {:?}", close_err);
                 return SyncOutcome::Error(format!(
                     "{}: {:?}",
                     lang.action_upload_failed(),
@@ -1533,12 +1560,13 @@ fn run_sync_blocking(
             ));
             match res {
                 Err(()) | Ok(Err(AnkiError::Interrupted)) => {
-                    println!("[SYNC] full_upload cancelled by user/shutdown");
+                    crate::klog_info!("SYNC", "full_upload cancelled by user/shutdown");
                     SyncOutcome::Cancelled
                 }
                 Ok(Ok(new_endpoint)) => {
-                    println!(
-                        "[SYNC] streaming full_upload succeeded (endpoint={})",
+                    crate::klog_info!(
+                        "SYNC",
+                        "Streaming full_upload succeeded (endpoint={})",
                         endpoint_label
                     );
                     SyncOutcome::Success {
@@ -1547,9 +1575,11 @@ fn run_sync_blocking(
                     }
                 }
                 Ok(Err(e)) => {
-                    eprintln!(
-                        "[SYNC] ERROR full_upload failed (endpoint={}): {:?}",
-                        endpoint_label, e
+                    crate::klog_error!(
+                        "SYNC",
+                        "full_upload failed (endpoint={}): {:?}",
+                        endpoint_label,
+                        e
                     );
                     SyncOutcome::Error(format_sync_error(lang, lang.action_upload_failed(), &e))
                 }
@@ -1591,7 +1621,10 @@ mod tests {
             "http://192.168.1.5:8080/anki/sync/download"
         );
         assert!(parse_endpoint_url(Some("")).unwrap().is_none());
-        assert!(parse_endpoint_url(Some("http://[::1")).is_err());
+        let en_err = parse_endpoint_url_localized(Some("http://[::1"), UiLang::En).unwrap_err();
+        assert!(en_err.contains("Invalid sync server URL"));
+        let zh_err = parse_endpoint_url_localized(Some("http://[::1"), UiLang::Zh).unwrap_err();
+        assert!(zh_err.contains("同步服务器地址无效"));
     }
 
     #[test]

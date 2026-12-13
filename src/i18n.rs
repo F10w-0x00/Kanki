@@ -472,6 +472,13 @@ impl UiLang {
         }
     }
 
+    pub fn err_invalid_server_detail(self, detail: &str) -> String {
+        match self {
+            Self::En => format!("Invalid sync server URL: {}", detail),
+            Self::Zh => format!("同步服务器地址无效：{}", detail),
+        }
+    }
+
     pub fn err_http_client(self) -> &'static str {
         match self {
             Self::En => "Failed to initialize HTTPS client.",

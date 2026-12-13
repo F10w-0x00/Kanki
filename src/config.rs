@@ -87,8 +87,9 @@ impl AppConfig {
         let mut config = Self::default_at(path.clone());
         if let Ok(content) = fs::read_to_string(&path) {
             config.parse_ini_str(&content);
-            println!(
-                "[CONFIG] Loaded {:?} (hkey_len={}, font_size_px={}, lang={}, refresh_interval_cards={}, focus_timer_secs={}, sync_endpoint_cache={:?})",
+            crate::klog_info!(
+                "CONFIG",
+                "Loaded {:?} (hkey_len={}, font_size_px={}, lang={}, refresh_interval_cards={}, focus_timer_secs={}, sync_endpoint_cache={:?})",
                 path,
                 config.hkey.len(),
                 config.font_size_px,
@@ -98,7 +99,7 @@ impl AppConfig {
                 config.sync_endpoint_cache
             );
         } else {
-            println!("[CONFIG] Config {:?} not found; using safe defaults.", path);
+            crate::klog_info!("CONFIG", "Config {:?} not found; using safe defaults.", path);
         }
         config
     }
@@ -263,15 +264,17 @@ impl AppConfig {
             };
             if let Ok(dir) = fs::File::open(dir_path) {
                 if let Err(e) = dir.sync_all() {
-                    eprintln!(
-                        "[CONFIG] Warning: parent dir fsync failed for {:?}: {}",
-                        dir_path, e
+                    crate::klog_warn!(
+                        "CONFIG",
+                        "Parent dir fsync failed for {:?}: {}",
+                        dir_path,
+                        e
                     );
                 }
             }
         }
 
-        println!("[CONFIG] Saved {:?}", self.config_path);
+        crate::klog_info!("CONFIG", "Saved {:?}", self.config_path);
         Ok(())
     }
 

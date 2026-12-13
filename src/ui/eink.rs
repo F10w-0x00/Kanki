@@ -79,11 +79,17 @@ where
                     let cb = Arc::clone(&callback);
                     let src_name = source.to_string();
                     thread::spawn(move || {
-                        println!("[LIPC] Listening for {} ({})", src_name, events);
+                        crate::klog_info!("LIPC", "Listening for {} ({})", src_name, events);
                         let reader = BufReader::new(out);
                         for line in reader.lines().map_while(Result::ok) {
                             if let Some(ev) = parse_lipc_lifecycle_event(&line) {
-                                println!("[LIPC] Event from {}: {:?} ({})", src_name, ev, line.trim());
+                                crate::klog_info!(
+                                    "LIPC",
+                                    "Event from {}: {:?} ({})",
+                                    src_name,
+                                    ev,
+                                    line.trim()
+                                );
                                 cb(ev);
                             }
                         }
@@ -91,7 +97,7 @@ where
                 }
             }
             Err(e) => {
-                eprintln!("[LIPC] Warning: failed to spawn watcher for {}: {}", source, e);
+                crate::klog_warn!("LIPC", "Failed to spawn watcher for {}: {}", source, e);
             }
         }
     }
@@ -105,13 +111,13 @@ pub fn open_keyboard() {
     }
     KEYBOARD_OPEN.store(true, Ordering::SeqCst);
     let arg = format_kindle_keyboard_open_arg(APP_ID);
-    println!("[EINK] Opening Kindle virtual keyboard via LIPC ({})...", arg);
+    crate::klog_info!("EINK", "Opening Kindle virtual keyboard via LIPC ({})...", arg);
     if let Err(e) = spawn_detached_quiet(
         "/usr/bin/lipc-set-prop",
         &["-s", "com.lab126.keyboard", "open", &arg],
     ) {
         KEYBOARD_OPEN.store(false, Ordering::SeqCst);
-        eprintln!("[EINK] Warning: failed to open virtual keyboard: {}", e);
+        crate::klog_warn!("EINK", "Failed to open virtual keyboard: {}", e);
     }
 }
 
@@ -122,12 +128,12 @@ pub fn close_keyboard() {
     if !Path::new("/usr/bin/lipc-set-prop").exists() {
         return;
     }
-    println!("[EINK] Closing Kindle virtual keyboard via LIPC...");
+    crate::klog_info!("EINK", "Closing Kindle virtual keyboard via LIPC...");
     if let Err(e) = spawn_detached_quiet(
         "/usr/bin/lipc-set-prop",
         &["-s", "com.lab126.keyboard", "close", APP_ID],
     ) {
-        eprintln!("[EINK] Warning: failed to close virtual keyboard: {}", e);
+        crate::klog_warn!("EINK", "Failed to close virtual keyboard: {}", e);
     }
 }
 
@@ -158,22 +164,25 @@ pub fn trigger_full_refresh() {
         return;
     }
     if !MXCFB_FALLBACK_LOGGED.swap(true, Ordering::Relaxed) {
-        println!("[EINK] Direct /dev/fb0 mxcfb ioctl unavailable; using eips/lipc fallback.");
+        crate::klog_info!(
+            "EINK",
+            "Direct /dev/fb0 mxcfb ioctl unavailable; using eips/lipc fallback."
+        );
     }
     if Path::new("/usr/sbin/eips").exists() {
-        println!("[EINK] Triggering hardware GC16 full refresh via eips -f...");
+        crate::klog_info!("EINK", "Triggering hardware GC16 full refresh via eips -f...");
         if let Err(e) = spawn_detached_quiet("/usr/sbin/eips", &["-f", ""]) {
-            eprintln!("[EINK] Warning: eips -f spawn failed: {}", e);
+            crate::klog_warn!("EINK", "eips -f spawn failed: {}", e);
         }
         return;
     }
     if Path::new("/usr/bin/lipc-send-event").exists() {
-        println!("[EINK] Fallback full refresh via lipc-send-event...");
+        crate::klog_info!("EINK", "Fallback full refresh via lipc-send-event...");
         if let Err(e) = spawn_detached_quiet(
             "/usr/bin/lipc-send-event",
             &["com.lab126.pillow", "refreshScreen"],
         ) {
-            eprintln!("[EINK] Warning: lipc-send-event refresh failed: {}", e);
+            crate::klog_warn!("EINK", "lipc-send-event refresh failed: {}", e);
         }
     }
 }

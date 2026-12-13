@@ -398,7 +398,7 @@ pub(super) unsafe extern "C" fn on_card_title_notify(
 
     match ev {
         CardBridgeEvent::CardReady { raw_payload } => {
-            println!("[CARD] Resident card canvas ready: {}", raw_payload);
+            crate::klog_info!("CARD", "Resident card canvas ready: {}", raw_payload);
             // Defer config push & queued scripts via g_idle_add to avoid re-entrant
             // webkit_web_view_execute_script inside notify::title.
             let need_idle = with_app(|app| {
@@ -428,10 +428,7 @@ pub(super) unsafe extern "C" fn on_card_title_notify(
             page,
             total,
         } => {
-            println!(
-                "[PERF] RENDER_DONE cid={} mode={} ms={}",
-                card_id, mode, ms
-            );
+            crate::klog_info!("PERF", "RENDER_DONE cid={} mode={} ms={}", card_id, mode, ms);
             let post = with_app(|app| {
                 if app.review_view.page_cur != page || app.review_view.page_total != total {
                     app.review_view.page_cur = page;
@@ -463,7 +460,7 @@ pub(super) unsafe extern "C" fn on_card_title_notify(
 
             if let Some((switch_notebook, trigger_clean)) = post {
                 if let Some(notebook) = switch_notebook {
-                    println!("[EINK] Switching to PAGE_REVIEW atomically on RENDER_DONE.");
+                    crate::klog_debug!("EINK", "Switching to PAGE_REVIEW atomically on RENDER_DONE.");
                     gtk_notebook_set_current_page(notebook, PAGE_REVIEW);
                 }
                 if trigger_clean {
@@ -478,10 +475,7 @@ pub(super) unsafe extern "C" fn on_card_title_notify(
             page,
             total,
         } => {
-            println!(
-                "[PERF] FLIP_DONE cid={} mode={} ms={}",
-                card_id, mode, ms
-            );
+            crate::klog_info!("PERF", "FLIP_DONE cid={} mode={} ms={}", card_id, mode, ms);
             with_app(|app| {
                 if app.review_view.page_cur != page || app.review_view.page_total != total {
                     app.review_view.page_cur = page;
@@ -491,8 +485,9 @@ pub(super) unsafe extern "C" fn on_card_title_notify(
             });
         }
         CardBridgeEvent::PrefetchMiss { raw_payload } => {
-            println!(
-                "[CARD] Prefetch miss reported ({}); scheduling immediate re-render.",
+            crate::klog_warn!(
+                "CARD",
+                "Prefetch miss reported ({}); scheduling immediate re-render.",
                 raw_payload
             );
             with_app(|app| {
@@ -519,7 +514,9 @@ unsafe extern "C" fn on_prefetch_miss_idle(_data: gpointer) -> gboolean {
     .flatten();
     match res {
         Some(Ok(adv)) => apply_advance_result(adv),
-        Some(Err(e)) => eprintln!("[ANKI] prefetch_miss refresh_current_immediate error: {}", e),
+        Some(Err(e)) => {
+            crate::klog_error!("ANKI", "prefetch_miss refresh_current_immediate error: {}", e);
+        }
         None => {}
     }
     FALSE
@@ -580,8 +577,9 @@ pub(super) unsafe extern "C" fn on_settings_top_release(
                     match app.anki.refresh_current_immediate() {
                         Ok(adv) => refresh_adv = Some(adv),
                         Err(e) => {
-                            eprintln!(
-                                "[ANKI] Warning: failed to refresh review card after settings: {}",
+                            crate::klog_warn!(
+                                "ANKI",
+                                "Failed to refresh review card after settings: {}",
                                 e
                             );
                         }
