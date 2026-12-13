@@ -1,0 +1,16 @@
+{
+    "items": [
+        {
+            "name": "Kanki (Anki Flashcards)",
+            "priority": 1,
+            "items": [
+                {
+                    "name": "Launch Kanki",
+                    "priority": 1,
+                    "action": "./kanki.sh",
+                    "exitmenu": true
+                }
+            ]
+        }
+    ]
+}

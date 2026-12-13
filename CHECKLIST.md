@@ -13,8 +13,8 @@
 | **Stage 0 (P0)** | Clean Standalone Repo Bootstrap & Legal Compliance | 6 | 6 | Complete |
 | **Tier P0** | Critical Correctness, Data Integrity & Memory/Crash Fixes | 12 | 12 | Complete |
 | **Tier P1** | Performance, E-Ink UX & SRS Fidelity | 13 | 13 | Complete |
-| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 4 | In Progress |
-| **Total** | **All Migration & Engineering Tasks** | **39** | **35** | **35 / 39** |
+| **Tier P2** | Architecture Decomposition, Build Hardening & DX | 8 | 5 | In Progress |
+| **Total** | **All Migration & Engineering Tasks** | **39** | **36** | **36 / 39** |
 
 ---
 
@@ -250,7 +250,7 @@ python3 tools/check_dynsym.py build/kanki-armel       # 0 exported sqlite3_* sym
   - **Targets**: `.cargo/config.toml`, `Dockerfile.armel`, `tools/ci_build_armel.sh`, `Cargo.toml`
   - **Acceptance Criteria**: Documented benchmark comparing ELF size, `readelf -A/-V/-d`, and cold-start/FSRS latency; any adopted change passes all 4 mechanical ELF gates with `EF_ARM_ABI_FLOAT_SOFT` and `GLIBC <= 2.18`.
 
-- [ ] **P2-5: Modernize CI workflow & add automated KUAL + KMC release `.zip` bundler**
+- [x] **P2-5: Modernize CI workflow & add automated KUAL + KMC release `.zip` bundler**
   - **Scope**: Author `.github/workflows/ci.yml` on `ubuntu-24.04`, deduplicate `push`/`pull_request` triggers, enable Docker Buildx layer caching + Cargo registry/target caching, remove dead un-uploaded `evidence/m0/ci_output` step, and add CI gates for `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --lib --locked`, and LF-only enforcement. Add a release packaging step producing `kanki-armel-vX.Y.Z.zip` containing both complete KUAL layout (`extensions/kanki/{config.xml,menu.json,kanki.sh,kanki-armel,views/,LICENSE,NOTICE,THIRD_PARTY_LICENSES.md}`) and non-self-modifying KMC scriptlet (`documents/Kanki.sh`).
   - **Targets**: `.github/workflows/ci.yml`, `tools/package_release.py`, `packaging/kual/{config.xml,menu.json}`, `packaging/kmc/Kanki.sh`
   - **Acceptance Criteria**: CI runs green end-to-end with caching (`< 4 min` warm), fails on CRLF/clippy/ES5/GLIBC regressions, and uploads a verified `kanki-armel-*.zip` archive containing valid XML/JSON KUAL manifests and LF-only KMC scriptlet.
