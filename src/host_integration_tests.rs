@@ -10,7 +10,7 @@ use anki::collection::CollectionBuilder;
 use anki::notetype::NotetypeKind;
 use anki::scheduler::answering::Rating;
 
-use crate::anki::{cached_rslib_i18n, AdvanceResult, AnkiService, CardContent};
+use crate::anki::{cached_rslib_i18n, AdvanceResult, AnkiService, CardContent, ResumeCardOutcome};
 use crate::bridge::{
     build_page_scroll_script, build_render_immediate_script, build_set_config_script,
     build_swap_prefetched_script, parse_card_title_signal, validate_script_for_c_ffi,
@@ -333,5 +333,49 @@ fn anki_collection_review_undo_isolation_and_wal_integration() {
 
     svc.close_collection();
     assert_eq!(wal_len(&col_path), 0, "WAL must be 0 bytes after close");
+
+    // Simulate sleep/wake instant resume: reopen DB -> KeepRendered restores states & elapsed ms
+    svc.open_collection(&col_path, &media_dir, &media_db)
+        .expect("reopen collection after sleep");
+    match svc
+        .try_resume_active_card(phys_c1, Some(phys_c2), 4_250)
+        .expect("instant resume active card")
+    {
+        ResumeCardOutcome::KeepRendered {
+            prefetched_still_valid,
+            ..
+        } => {
+            assert!(prefetched_still_valid);
+            assert_eq!(svc.active_card_id(), Some(phys_c1));
+            assert!(svc.elapsed_card_ms() >= 4_250);
+        }
+        other => panic!("Expected KeepRendered on unchanged wake, got {:?}", other),
+    }
+
+    // Rating immediately after instant wake works and still hits PrefetchHit
+    match svc
+        .rate_card(phys_c1, Rating::Easy, Some(phys_c2))
+        .expect("rate phys_c1 after instant wake")
+    {
+        AdvanceResult::PrefetchHit { shown_card_id, .. } => {
+            assert_eq!(shown_card_id, phys_c2);
+        }
+        other => panic!("Expected PrefetchHit after instant wake, got {:?}", other),
+    }
+    assert_eq!(wal_len(&col_path), 0, "WAL must be 0 bytes after wake rate");
+
+    // Asking to resume a stale card ID falls back cleanly to Rerender
+    match svc
+        .try_resume_active_card(phys_c1, None, 0)
+        .expect("stale cid fallback")
+    {
+        ResumeCardOutcome::Rerender(AdvanceResult::RenderImmediate { current, .. }) => {
+            assert_eq!(current.card_id, phys_c2);
+        }
+        other => panic!("Expected Rerender for stale card ID, got {:?}", other),
+    }
+
+    svc.close_collection();
+    assert_eq!(wal_len(&col_path), 0, "WAL must be 0 bytes after final close");
     let _ = fs::remove_dir_all(&dir);
 }

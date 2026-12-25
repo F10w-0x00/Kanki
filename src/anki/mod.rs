@@ -179,6 +179,21 @@ pub enum AdvanceResult {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResumeCardOutcome {
+    /// Scheduler head still matches the card already rendered in WebKit;
+    /// active states and elapsed viewing timer restored with zero WebKit/MathJax re-typeset.
+    KeepRendered {
+        counts: QueueCounts,
+        intervals: [String; 4],
+        can_undo: bool,
+        deck_name: String,
+        prefetched_still_valid: bool,
+    },
+    /// Queue head changed (e.g. 4 AM day rollover or empty deck) -> full card update required.
+    Rerender(AdvanceResult),
+}
+
 pub struct AnkiService {
     col: Option<Collection>,
     col_path: PathBuf,
@@ -259,6 +274,11 @@ impl AnkiService {
         if self.current_card_id.is_some() && self.card_timer_started_at.is_none() {
             self.card_timer_started_at = Some(Instant::now());
         }
+    }
+
+    /// Return accumulated active viewing milliseconds prior to a suspend/reopen cycle.
+    pub fn accumulated_card_elapsed_ms(&self) -> u128 {
+        self.card_elapsed_accum_ms
     }
 
     /// Total accumulated active viewing time for the current card in milliseconds (clamped to `u32::MAX`).
@@ -658,6 +678,66 @@ impl AnkiService {
     /// Force an immediate re-render of the head of the current queue (self-healing PREFETCH_MISS).
     pub fn refresh_current_immediate(&mut self) -> Result<AdvanceResult, String> {
         self.advance_after_mutation(None)
+    }
+
+    /// Fast-path wake resume: after reopening SQLite following sleep, verify whether the
+    /// scheduler's head card still matches `expected_cid`. When identical, restore active
+    /// scheduling states and accumulated viewing time in-memory without forcing WebKit/MathJax
+    /// to re-typeset an already rendered card (preserving card front/back and scroll state).
+    pub fn try_resume_active_card(
+        &mut self,
+        expected_cid: i64,
+        expected_prefetched_cid: Option<i64>,
+        prev_elapsed_ms: u128,
+    ) -> Result<ResumeCardOutcome, String> {
+        let can_undo = self.can_undo();
+        let default_title = self.ui_lang.review_default_title();
+        let col = self.col.as_mut().ok_or("Collection not open")?;
+
+        let deck_name = col
+            .get_current_deck()
+            .map(|d| short_deck_name(&d.name.human_name()))
+            .unwrap_or_else(|_| default_title.to_string());
+
+        let queued = col
+            .get_queued_cards(2, false)
+            .map_err(|e| format!("Failed to fetch queued cards: {:?}", e))?;
+
+        if let Some(head) = queued.cards.first() {
+            let cur_cid = head.card.id();
+            if cur_cid.0 == expected_cid {
+                let active_queue = match head.card.queue_number() {
+                    CardQueueNumber::New => ActiveQueue::New,
+                    CardQueueNumber::Learning => ActiveQueue::Learn,
+                    CardQueueNumber::Review | CardQueueNumber::Invalid => ActiveQueue::Review,
+                };
+                let counts = QueueCounts {
+                    new: queued.new_count as u32,
+                    learn: queued.learning_count as u32,
+                    review: queued.review_count as u32,
+                    active_queue,
+                };
+                let intervals = extract_intervals(col, &head.states);
+                let prefetched_still_valid = expected_prefetched_cid.is_some()
+                    && queued.cards.get(1).map(|c| c.card.id().0) == expected_prefetched_cid;
+
+                self.current_card_id = Some(cur_cid);
+                self.current_states = Some(head.states.clone());
+                self.card_elapsed_accum_ms = prev_elapsed_ms;
+                self.card_timer_started_at = Some(Instant::now());
+
+                return Ok(ResumeCardOutcome::KeepRendered {
+                    counts,
+                    intervals,
+                    can_undo,
+                    deck_name,
+                    prefetched_still_valid,
+                });
+            }
+        }
+
+        self.advance_after_mutation(None)
+            .map(ResumeCardOutcome::Rerender)
     }
 
     fn advance_after_mutation(

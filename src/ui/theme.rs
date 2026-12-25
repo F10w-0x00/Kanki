@@ -81,9 +81,10 @@ fn register_fontconfig_file(path: &Path) {
 /// (`<install_dir>/user_fonts/` or `config.ini` `font_*_path`), and stock Kindle CJK fallbacks.
 /// Returns dynamic `@font-face` override CSS for the resident card WebView (empty if none).
 pub fn register_app_fonts(views_dir: &Path, cfg: &AppConfig) -> String {
+    // Register only the 4 bundled faces used by native GTK2/Cairo chrome;
+    // WebView cards still load IBMPlexSans-Italic.ttf directly via @font-face in views/card.css.
     let bundled = [
         views_dir.join("fonts/ibm-plex/IBMPlexSans-Regular.ttf"),
-        views_dir.join("fonts/ibm-plex/IBMPlexSans-Italic.ttf"),
         views_dir.join("fonts/ibm-plex/IBMPlexSans-Bold.ttf"),
         views_dir.join("fonts/ibm-plex/IBMPlexMono-Regular.ttf"),
         views_dir.join("fonts/ibm-plex/IBMPlexMono-Bold.ttf"),

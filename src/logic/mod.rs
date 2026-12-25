@@ -3,8 +3,9 @@
 //! - Auto-expanded paginated Deck Browser state & hit-testing
 //! - GDK-level zero-bar swipe & tap-zone gesture classifier
 use std::collections::{HashSet, VecDeque};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::anki::DeckItem;
 use crate::config::BUILTIN_FOCUS_TIMER_SECS;
@@ -352,6 +353,37 @@ pub fn parse_lipc_lifecycle_event(line: &str) -> Option<DeviceLifecycleEvent> {
         }
     }
     None
+}
+
+/// Deduplicate repeated LIPC lifecycle events before logging or waking the GTK loop.
+/// Prevents nocturnal Kindle RTC `suspending "mem"` wakeups from rewriting `kanki.log`
+/// to eMMC flash when storage is already suspended.
+pub fn should_dispatch_lifecycle_event(
+    currently_suspended: bool,
+    ev: DeviceLifecycleEvent,
+) -> bool {
+    match ev {
+        DeviceLifecycleEvent::SuspendStorage => !currently_suspended,
+        DeviceLifecycleEvent::ResumeStorage => currently_suspended,
+    }
+}
+
+/// Lightweight metadata fingerprint of `collection.anki2` captured right after closing
+/// SQLite on suspend so wake can skip redundant WebKit/MathJax re-rendering when unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollectionFileStamp {
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+}
+
+impl CollectionFileStamp {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
 }
 
 // ============================================================================
@@ -1026,6 +1058,42 @@ mod tests {
         );
         assert_eq!(parse_lipc_lifecycle_event("batteryLevelChanged 85"), None);
         assert_eq!(parse_lipc_lifecycle_event("   "), None);
+    }
+
+    #[test]
+    fn lifecycle_dedup_suppresses_repeated_suspending_mem_while_asleep() {
+        assert!(should_dispatch_lifecycle_event(
+            false,
+            DeviceLifecycleEvent::SuspendStorage
+        ));
+        assert!(!should_dispatch_lifecycle_event(
+            true,
+            DeviceLifecycleEvent::SuspendStorage
+        ));
+        assert!(should_dispatch_lifecycle_event(
+            true,
+            DeviceLifecycleEvent::ResumeStorage
+        ));
+        assert!(!should_dispatch_lifecycle_event(
+            false,
+            DeviceLifecycleEvent::ResumeStorage
+        ));
+    }
+
+    #[test]
+    fn collection_file_stamp_tracks_unchanged_and_modified_files() {
+        let path = std::env::temp_dir().join(format!("kanki_stamp_{}.bin", std::process::id()));
+        std::fs::write(&path, b"initial").expect("write temp stamp file");
+        let s1 = CollectionFileStamp::from_path(&path).expect("stamp 1");
+        let s2 = CollectionFileStamp::from_path(&path).expect("stamp 2");
+        assert_eq!(s1, s2);
+
+        std::fs::write(&path, b"modified-longer").expect("modify temp stamp file");
+        let s3 = CollectionFileStamp::from_path(&path).expect("stamp 3");
+        assert_ne!(s1, s3);
+
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(CollectionFileStamp::from_path(&path), None);
     }
 
     #[test]

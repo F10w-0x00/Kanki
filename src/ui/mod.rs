@@ -26,8 +26,8 @@ use crate::anki::{AdvanceResult, AnkiService};
 use crate::config::{path_to_file_uri, resolve_views_dir, validate_system_clock, AppConfig};
 use crate::ffi::gtk::*;
 use crate::logic::{
-    AutoRefreshCounter, CardScriptQueue, DebouncedConfigSaver, EndpointFallbackTracker,
-    TapDebouncer, CONFIG_SAVE_DEBOUNCE_MS,
+    AutoRefreshCounter, CardScriptQueue, CollectionFileStamp, DebouncedConfigSaver,
+    EndpointFallbackTracker, TapDebouncer, CONFIG_SAVE_DEBOUNCE_MS,
 };
 use crate::ui::bridge::exec_card_script;
 use crate::ui::deck_view::{DeckView, DECK_BANNER_RECT};
@@ -78,6 +78,9 @@ pub(super) struct AppController {
     pub(super) signal_watch_id: Option<guint>,
     pub(super) lipc_watcher: Option<eink::LipcWatcher>,
     pub(super) storage_suspended: bool,
+    pub(super) storage_suspended_flag: Arc<AtomicBool>,
+    pub(super) suspended_col_stamp: Option<CollectionFileStamp>,
+    pub(super) suspended_card_elapsed_ms: u128,
     pub(super) debouncer: TapDebouncer,
 }
 
@@ -233,6 +236,7 @@ pub fn run_application() {
         gtk_notebook_append_page(notebook, settings_view.root, ptr::null_mut());
         gtk_container_add(window, notebook);
 
+        let storage_suspended_flag = Arc::new(AtomicBool::new(false));
         APP.with(|cell| {
             *cell.borrow_mut() = Some(AppController {
                 window,
@@ -266,6 +270,9 @@ pub fn run_application() {
                 signal_watch_id: None,
                 lipc_watcher: None,
                 storage_suspended: false,
+                storage_suspended_flag: Arc::clone(&storage_suspended_flag),
+                suspended_col_stamp: None,
+                suspended_card_elapsed_ms: 0,
                 debouncer: TapDebouncer::default(),
             });
         });
@@ -320,7 +327,10 @@ pub fn run_application() {
         }
 
         // Start Kindle LIPC powerd/volumd sleep & USB unmount watchers (no-op off-device)
-        let watcher = eink::start_lifecycle_watchers(lifecycle::push_lifecycle_event);
+        let watcher = eink::start_lifecycle_watchers(
+            storage_suspended_flag,
+            lifecycle::push_lifecycle_event,
+        );
         with_app(|app| {
             app.lipc_watcher = Some(watcher);
         });
