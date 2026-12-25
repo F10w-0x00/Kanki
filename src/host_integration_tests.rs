@@ -373,7 +373,10 @@ fn anki_collection_review_undo_isolation_and_wal_integration() {
             AdvanceResult::RenderImmediate { current, .. } => {
                 assert_eq!(current.card_id, phys_c2);
             }
-            other => panic!("Expected RenderImmediate for stale card ID, got {:?}", other),
+            other => panic!(
+                "Expected RenderImmediate for stale card ID, got {:?}",
+                other
+            ),
         },
         other => panic!("Expected Rerender for stale card ID, got {:?}", other),
     }
