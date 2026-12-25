@@ -191,7 +191,7 @@ pub enum ResumeCardOutcome {
         prefetched_still_valid: bool,
     },
     /// Queue head changed (e.g. 4 AM day rollover or empty deck) -> full card update required.
-    Rerender(AdvanceResult),
+    Rerender(Box<AdvanceResult>),
 }
 
 pub struct AnkiService {
@@ -737,7 +737,7 @@ impl AnkiService {
         }
 
         self.advance_after_mutation(None)
-            .map(ResumeCardOutcome::Rerender)
+            .map(|adv| ResumeCardOutcome::Rerender(Box::new(adv)))
     }
 
     fn advance_after_mutation(

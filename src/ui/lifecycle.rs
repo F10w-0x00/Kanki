@@ -272,7 +272,7 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                                                 );
                                             }
                                             app.deck_view.queue_redraw_all();
-                                            return Some(adv);
+                                            return Some(*adv);
                                         }
                                         Err(e) => {
                                             crate::klog_warn!(

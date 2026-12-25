@@ -327,10 +327,8 @@ pub fn run_application() {
         }
 
         // Start Kindle LIPC powerd/volumd sleep & USB unmount watchers (no-op off-device)
-        let watcher = eink::start_lifecycle_watchers(
-            storage_suspended_flag,
-            lifecycle::push_lifecycle_event,
-        );
+        let watcher =
+            eink::start_lifecycle_watchers(storage_suspended_flag, lifecycle::push_lifecycle_event);
         with_app(|app| {
             app.lipc_watcher = Some(watcher);
         });

@@ -369,13 +369,20 @@ fn anki_collection_review_undo_isolation_and_wal_integration() {
         .try_resume_active_card(phys_c1, None, 0)
         .expect("stale cid fallback")
     {
-        ResumeCardOutcome::Rerender(AdvanceResult::RenderImmediate { current, .. }) => {
-            assert_eq!(current.card_id, phys_c2);
-        }
+        ResumeCardOutcome::Rerender(adv) => match *adv {
+            AdvanceResult::RenderImmediate { current, .. } => {
+                assert_eq!(current.card_id, phys_c2);
+            }
+            other => panic!("Expected RenderImmediate for stale card ID, got {:?}", other),
+        },
         other => panic!("Expected Rerender for stale card ID, got {:?}", other),
     }
 
     svc.close_collection();
-    assert_eq!(wal_len(&col_path), 0, "WAL must be 0 bytes after final close");
+    assert_eq!(
+        wal_len(&col_path),
+        0,
+        "WAL must be 0 bytes after final close"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
