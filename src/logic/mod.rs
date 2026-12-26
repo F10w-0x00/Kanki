@@ -4,7 +4,7 @@
 //! - GDK-level zero-bar swipe & tap-zone gesture classifier
 use std::collections::{HashSet, VecDeque};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::anki::DeckItem;
@@ -332,10 +332,18 @@ pub enum DeviceLifecycleEvent {
     ResumeStorage,
 }
 
+/// Fine-grained hardware signal parsed from Kindle LIPC daemons (`powerd` / `volumd`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LipcSignal {
+    ScreenSleep,
+    ScreenWake,
+    UsbUnmounting,
+    UsbMounted,
+}
+
 /// Parse a stdout line emitted by `/usr/bin/lipc-wait-event` for `com.lab126.powerd`
-/// or `com.lab126.volumd`. Handles bare event names (`goingToScreenSaver`), prefixed
-/// source+event lines (`com.lab126.powerd goingToScreenSaver 0`), and `source:event`.
-pub fn parse_lipc_lifecycle_event(line: &str) -> Option<DeviceLifecycleEvent> {
+/// or `com.lab126.volumd` into an exact hardware signal.
+pub fn parse_lipc_signal(line: &str) -> Option<LipcSignal> {
     for raw_tok in line.split_whitespace() {
         let tok = raw_tok
             .rsplit(':')
@@ -343,16 +351,104 @@ pub fn parse_lipc_lifecycle_event(line: &str) -> Option<DeviceLifecycleEvent> {
             .unwrap_or(raw_tok)
             .trim_matches(|c: char| c == ',' || c == ';' || c == '"' || c == '\'');
         match tok {
-            "goingToScreenSaver" | "suspending" | "userstoreUnmounting" => {
-                return Some(DeviceLifecycleEvent::SuspendStorage);
-            }
-            "outOfScreenSaver" | "userstoreMounted" => {
-                return Some(DeviceLifecycleEvent::ResumeStorage);
-            }
+            "goingToScreenSaver" | "suspending" => return Some(LipcSignal::ScreenSleep),
+            "outOfScreenSaver" => return Some(LipcSignal::ScreenWake),
+            "userstoreUnmounting" => return Some(LipcSignal::UsbUnmounting),
+            "userstoreMounted" => return Some(LipcSignal::UsbMounted),
             _ => {}
         }
     }
     None
+}
+
+/// Parse a stdout line emitted by `/usr/bin/lipc-wait-event` for `com.lab126.powerd`
+/// or `com.lab126.volumd`. Handles bare event names (`goingToScreenSaver`), prefixed
+/// source+event lines (`com.lab126.powerd goingToScreenSaver 0`), and `source:event`.
+pub fn parse_lipc_lifecycle_event(line: &str) -> Option<DeviceLifecycleEvent> {
+    match parse_lipc_signal(line)? {
+        LipcSignal::ScreenSleep | LipcSignal::UsbUnmounting => {
+            Some(DeviceLifecycleEvent::SuspendStorage)
+        }
+        LipcSignal::ScreenWake | LipcSignal::UsbMounted => {
+            Some(DeviceLifecycleEvent::ResumeStorage)
+        }
+    }
+}
+
+/// Lock-free 2-bit hardware state machine tracking orthogonal Kindle `powerd` (screen sleep)
+/// and `volumd` (USB userstore unmount) subsystems.
+///
+/// Guarantees:
+/// - Repeated nocturnal `suspending "mem"` wakes while asleep are pure no-ops (0 logs, 0 flash writes).
+/// - Unplugging USB while the screen is still locked never reopens SQLite or starts timers in background.
+/// - Waking the screen while USB is still mounted waits until `userstoreMounted` before reopening DB.
+#[derive(Debug, Default)]
+pub struct HardwareSuspendMask {
+    bits: AtomicU8,
+}
+
+impl HardwareSuspendMask {
+    const BIT_SCREEN_ASLEEP: u8 = 1 << 0;
+    const BIT_USB_UNMOUNTED: u8 = 1 << 1;
+
+    pub const fn new() -> Self {
+        Self {
+            bits: AtomicU8::new(0),
+        }
+    }
+
+    pub fn is_suspended(&self) -> bool {
+        self.bits.load(Ordering::SeqCst) != 0
+    }
+
+    /// Apply a hardware signal atomically and emit a lifecycle transition ONLY when
+    /// the combined mask crosses `0 -> non-zero` (`SuspendStorage`) or `non-zero -> 0` (`ResumeStorage`).
+    pub fn apply(&self, signal: LipcSignal) -> Option<DeviceLifecycleEvent> {
+        match signal {
+            LipcSignal::ScreenSleep => {
+                let prev = self
+                    .bits
+                    .fetch_or(Self::BIT_SCREEN_ASLEEP, Ordering::SeqCst);
+                if prev == 0 {
+                    Some(DeviceLifecycleEvent::SuspendStorage)
+                } else {
+                    None
+                }
+            }
+            LipcSignal::UsbUnmounting => {
+                let prev = self
+                    .bits
+                    .fetch_or(Self::BIT_USB_UNMOUNTED, Ordering::SeqCst);
+                if prev == 0 {
+                    Some(DeviceLifecycleEvent::SuspendStorage)
+                } else {
+                    None
+                }
+            }
+            LipcSignal::ScreenWake => {
+                let prev = self
+                    .bits
+                    .fetch_and(!Self::BIT_SCREEN_ASLEEP, Ordering::SeqCst);
+                let next = prev & !Self::BIT_SCREEN_ASLEEP;
+                if prev != 0 && next == 0 {
+                    Some(DeviceLifecycleEvent::ResumeStorage)
+                } else {
+                    None
+                }
+            }
+            LipcSignal::UsbMounted => {
+                let prev = self
+                    .bits
+                    .fetch_and(!Self::BIT_USB_UNMOUNTED, Ordering::SeqCst);
+                let next = prev & !Self::BIT_USB_UNMOUNTED;
+                if prev != 0 && next == 0 {
+                    Some(DeviceLifecycleEvent::ResumeStorage)
+                } else {
+                    None
+                }
+            }
+        }
+    }
 }
 
 /// Deduplicate repeated LIPC lifecycle events before logging or waking the GTK loop.
@@ -1058,6 +1154,52 @@ mod tests {
         );
         assert_eq!(parse_lipc_lifecycle_event("batteryLevelChanged 85"), None);
         assert_eq!(parse_lipc_lifecycle_event("   "), None);
+    }
+
+    #[test]
+    fn hardware_suspend_mask_tracks_orthogonal_screen_and_usb_states() {
+        let mask = HardwareSuspendMask::new();
+        assert!(!mask.is_suspended());
+
+        // 1. Nocturnal repeated suspending "mem" while asleep produces 0 duplicate transitions
+        assert_eq!(
+            mask.apply(LipcSignal::ScreenSleep),
+            Some(DeviceLifecycleEvent::SuspendStorage)
+        );
+        assert!(mask.is_suspended());
+        assert_eq!(mask.apply(LipcSignal::ScreenSleep), None);
+        assert_eq!(mask.apply(LipcSignal::ScreenSleep), None);
+
+        // 2. USB plug & unplug while screen is still locked must NOT prematurely resume storage
+        assert_eq!(mask.apply(LipcSignal::UsbUnmounting), None);
+        assert_eq!(mask.apply(LipcSignal::UsbMounted), None);
+        assert!(mask.is_suspended());
+
+        // Unlocking screen after USB was already mounted resumes exactly once
+        assert_eq!(
+            mask.apply(LipcSignal::ScreenWake),
+            Some(DeviceLifecycleEvent::ResumeStorage)
+        );
+        assert!(!mask.is_suspended());
+        assert_eq!(mask.apply(LipcSignal::ScreenWake), None);
+
+        // 3. Reverse order: USB unmount -> screen sleep -> screen wake (USB still attached!) -> USB mount
+        assert_eq!(
+            mask.apply(LipcSignal::UsbUnmounting),
+            Some(DeviceLifecycleEvent::SuspendStorage)
+        );
+        assert_eq!(mask.apply(LipcSignal::ScreenSleep), None);
+        assert_eq!(
+            mask.apply(LipcSignal::ScreenWake),
+            None,
+            "must stay suspended while USB userstore is still unmounted"
+        );
+        assert!(mask.is_suspended());
+        assert_eq!(
+            mask.apply(LipcSignal::UsbMounted),
+            Some(DeviceLifecycleEvent::ResumeStorage)
+        );
+        assert!(!mask.is_suspended());
     }
 
     #[test]

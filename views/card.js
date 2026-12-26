@@ -579,22 +579,30 @@
         document.getElementsByTagName('head')[0].appendChild(script);
     }
 
-    // 8. Core Typesetting Function (Pure MathJax 2.7.9 with atomic single-frame e-ink reveal)
+    // 8. Core Typesetting Function (Pure MathJax 2.7.9 with plain-card fast path & atomic reveal)
+    function hasTeXMath(html) {
+        if (!html) return false;
+        return /\\\(|\\\[|\$\$|<script\b[^>]*math\/tex|\\begin\{/i.test(html);
+    }
+
     function clearSlotJax(el) {
         if (!el) return;
-        try {
-            if (window.MathJax && window.MathJax.Hub && typeof window.MathJax.Hub.getAllJax === 'function') {
-                var jaxes = window.MathJax.Hub.getAllJax(el);
-                if (jaxes && jaxes.length) {
-                    for (var i = 0; i < jaxes.length; i++) {
-                        if (jaxes[i] && typeof jaxes[i].Remove === 'function') {
-                            jaxes[i].Remove();
+        if (el._hasMathJax) {
+            try {
+                if (window.MathJax && window.MathJax.Hub && typeof window.MathJax.Hub.getAllJax === 'function') {
+                    var jaxes = window.MathJax.Hub.getAllJax(el);
+                    if (jaxes && jaxes.length) {
+                        for (var i = 0; i < jaxes.length; i++) {
+                            if (jaxes[i] && typeof jaxes[i].Remove === 'function') {
+                                jaxes[i].Remove();
+                            }
                         }
                     }
                 }
+            } catch (e) {
+                // Ignore teardown errors if MathJax has not finished booting
             }
-        } catch (e) {
-            // Ignore teardown errors if MathJax has not finished booting
+            el._hasMathJax = false;
         }
         el.innerHTML = '';
     }
@@ -612,16 +620,28 @@
 
     function renderIntoElement(cardEl, rawHtml, expectedGen, hideUntilReady, onDone) {
         var t0 = nowMs();
-        if (hideUntilReady && cardEl.style) {
+        var processed = preprocessCardHtml(rawHtml);
+        var needsMath = hasTeXMath(processed);
+        if (needsMath && hideUntilReady && cardEl.style) {
             cardEl.style.visibility = 'hidden';
         }
         clearSlotJax(cardEl);
-        cardEl.innerHTML = preprocessCardHtml(rawHtml);
+        cardEl.innerHTML = processed;
+
+        // Plain-card fast path: bypass MathJax queue completely when no TeX delimiters exist
+        if (!needsMath) {
+            if (cardEl.style) {
+                cardEl.style.visibility = 'visible';
+            }
+            if (onDone) onDone(nowMs() - t0);
+            return;
+        }
 
         ensureMathJaxLoaded(function () {
             if (expectedGen && expectedGen !== renderGen) return;
             window.MathJax.Hub.Queue(['Typeset', window.MathJax.Hub, cardEl], function () {
                 if (expectedGen && expectedGen !== renderGen) return;
+                cardEl._hasMathJax = true;
                 fitWideEquations(cardEl);
                 if (cardEl.style) {
                     cardEl.style.visibility = 'visible';

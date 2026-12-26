@@ -3,7 +3,7 @@ use std::ffi::CStr;
 use std::ptr;
 use std::sync::atomic::AtomicU64;
 
-use crate::anki::AdvanceResult;
+use crate::anki::{AdvanceResult, ResumeCardOutcome};
 use crate::ffi::cairo::{cairo_destroy, gdk_cairo_create};
 use crate::ffi::gtk::*;
 use crate::ffi::webkit::webkit_web_view_get_title;
@@ -598,16 +598,51 @@ pub(super) unsafe extern "C" fn on_settings_top_release(
             if ret == PAGE_DECKS {
                 app.deck_view.queue_redraw_all();
             } else if ret == PAGE_REVIEW {
-                if app.anki.is_open()
-                    && app.review_view.active_card_id.is_some()
-                    && app.anki.active_card_id().is_none()
-                {
-                    match app.anki.refresh_current_immediate() {
-                        Ok(adv) => refresh_adv = Some(adv),
+                if let (true, Some(active_cid), true) = (
+                    app.anki.is_open(),
+                    app.review_view.active_card_id,
+                    app.anki.active_card_id().is_none(),
+                ) {
+                    let saved_elapsed = app.suspended_card_elapsed_ms;
+                    app.suspended_card_elapsed_ms = 0;
+                    match app.anki.try_resume_active_card(
+                        active_cid,
+                        app.review_view.prefetched_card_id,
+                        saved_elapsed,
+                    ) {
+                        Ok(ResumeCardOutcome::KeepRendered {
+                            counts,
+                            intervals,
+                            can_undo,
+                            deck_name,
+                            prefetched_still_valid,
+                        }) => {
+                            app.review_view.counts = counts;
+                            app.review_view.intervals = intervals;
+                            app.review_view.can_undo = can_undo;
+                            app.review_view.deck_name = deck_name;
+                            if !prefetched_still_valid {
+                                app.review_view.prefetched_card_id = None;
+                            }
+                            app.review_view.queue_redraw_bars();
+                            if app.config.focus_timer_secs == 0 {
+                                app.review_view.timer.hide();
+                            } else if app.review_view.stage == ReviewStage::Unflipped {
+                                if app.review_view.timer.state.is_paused() {
+                                    app.review_view.timer.resume(on_focus_timer_tick);
+                                } else if app.review_view.timer.state == FocusTimerState::Hidden {
+                                    app.review_view.timer.start_front(
+                                        app.config.focus_timer_secs,
+                                        on_focus_timer_tick,
+                                    );
+                                }
+                            }
+                        }
+                        Ok(ResumeCardOutcome::Rerender(adv)) => refresh_adv = Some(*adv),
                         Err(e) => {
                             crate::klog_warn!(
                                 "ANKI",
-                                "Failed to refresh review card after settings: {}",
+                                "Failed to resume review card after settings: {}",
                                 e
                             );
                         }

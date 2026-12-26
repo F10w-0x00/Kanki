@@ -91,6 +91,9 @@ pub(super) fn shutdown_cleanly() {
             if let Some(id) = app.pending_osk_close_timer.take() {
                 g_source_remove(id);
             }
+            if let Some(id) = app.pending_resume_retry_timer.take() {
+                g_source_remove(id);
+            }
             if let Some(id) = app.signal_watch_id.take() {
                 g_source_remove(id);
             }
@@ -149,6 +152,210 @@ pub(super) unsafe extern "C" fn on_signal_pipe_ready(
     FALSE
 }
 
+const MAX_RESUME_OPEN_RETRIES: u8 = 3;
+const RESUME_OPEN_RETRY_MS: u32 = 350;
+
+unsafe extern "C" fn on_resume_retry_timeout(_data: gpointer) -> gboolean {
+    with_app(|app| {
+        app.pending_resume_retry_timer = None;
+    });
+    attempt_resume_storage();
+    FALSE
+}
+
+unsafe fn attempt_resume_storage() {
+    let resume_adv = with_app(|app| {
+        if let Some(id) = app.pending_resume_retry_timer.take() {
+            g_source_remove(id);
+        }
+        if app.hardware_suspend_mask.is_suspended()
+            || !app.storage_suspended
+            || app.anki.is_open()
+            || app.sync_rx.is_some()
+        {
+            return None;
+        }
+        let (col_path, media_dir, media_db) = app.config.get_resolved_collection_paths();
+        if !col_path.exists() {
+            if app.resume_retry_attempts < MAX_RESUME_OPEN_RETRIES {
+                app.resume_retry_attempts += 1;
+                crate::klog_warn!(
+                    "LIFECYCLE",
+                    "Storage resumed, {:?} not ready yet (retry {}/{})",
+                    col_path,
+                    app.resume_retry_attempts,
+                    MAX_RESUME_OPEN_RETRIES
+                );
+                app.pending_resume_retry_timer = Some(g_timeout_add(
+                    RESUME_OPEN_RETRY_MS,
+                    on_resume_retry_timeout,
+                    ptr::null_mut(),
+                ));
+            } else {
+                app.resume_retry_attempts = 0;
+                crate::klog_info!(
+                    "LIFECYCLE",
+                    "Storage resumed, collection not present at {:?}",
+                    col_path
+                );
+            }
+            return None;
+        }
+        let current_stamp = CollectionFileStamp::from_path(&col_path);
+        let col_changed = match (app.suspended_col_stamp, current_stamp) {
+            (Some(prev), Some(curr)) => prev != curr,
+            _ => true,
+        };
+
+        crate::klog_info!("LIFECYCLE", "Storage resumed: reopening {:?}...", col_path);
+        match app.anki.open_collection(&col_path, &media_dir, &media_db) {
+            Ok(()) => {
+                app.storage_suspended = false;
+                app.resume_retry_attempts = 0;
+                app.suspended_col_stamp = None;
+                let saved_elapsed = app.suspended_card_elapsed_ms;
+                let on_review = gtk_notebook_get_current_page(app.notebook) == PAGE_REVIEW;
+                if let (true, Some(active_cid)) = (on_review, app.review_view.active_card_id) {
+                    if !col_changed {
+                        match app.anki.try_resume_active_card(
+                            active_cid,
+                            app.review_view.prefetched_card_id,
+                            saved_elapsed,
+                        ) {
+                            Ok(ResumeCardOutcome::KeepRendered {
+                                counts,
+                                intervals,
+                                can_undo,
+                                deck_name,
+                                prefetched_still_valid,
+                            }) => {
+                                app.suspended_card_elapsed_ms = 0;
+                                let top_changed = app.review_view.counts != counts
+                                    || app.review_view.can_undo != can_undo
+                                    || app.review_view.deck_name != deck_name;
+                                let bottom_changed = app.review_view.intervals != intervals;
+                                app.review_view.counts = counts;
+                                app.review_view.intervals = intervals;
+                                app.review_view.can_undo = can_undo;
+                                app.review_view.deck_name = deck_name;
+                                if !prefetched_still_valid {
+                                    app.review_view.prefetched_card_id = None;
+                                }
+                                if top_changed {
+                                    gtk_widget_queue_draw(app.review_view.top_area);
+                                }
+                                if bottom_changed {
+                                    gtk_widget_queue_draw(app.review_view.bottom_area);
+                                }
+                                if app.review_view.stage == ReviewStage::Unflipped {
+                                    app.review_view
+                                        .timer
+                                        .resume(callbacks::on_focus_timer_tick);
+                                }
+                                crate::klog_info!(
+                                    "LIFECYCLE",
+                                    "Instant wake: kept rendered card {} (stage={:?}, prefetch_valid={}, redraw_top={}, redraw_bottom={})",
+                                    active_cid,
+                                    app.review_view.stage,
+                                    prefetched_still_valid,
+                                    top_changed,
+                                    bottom_changed
+                                );
+                                return None;
+                            }
+                            Ok(ResumeCardOutcome::Rerender(adv)) => {
+                                app.suspended_card_elapsed_ms = 0;
+                                if let Ok(data) = app.anki.get_deck_list_data() {
+                                    app.deck_view.state.set_data(
+                                        data.decks,
+                                        data.total_due,
+                                        data.studied_today,
+                                    );
+                                }
+                                app.deck_view.queue_redraw_all();
+                                return Some(*adv);
+                            }
+                            Err(e) => {
+                                crate::klog_warn!(
+                                    "LIFECYCLE",
+                                    "Failed to resume active card after wake: {}",
+                                    e
+                                );
+                                return None;
+                            }
+                        }
+                    }
+                    app.suspended_card_elapsed_ms = 0;
+                    if let Ok(data) = app.anki.get_deck_list_data() {
+                        app.deck_view.state.set_data(
+                            data.decks,
+                            data.total_due,
+                            data.studied_today,
+                        );
+                    }
+                    app.deck_view.queue_redraw_all();
+                    match app.anki.refresh_current_immediate() {
+                        Ok(adv) => Some(adv),
+                        Err(e) => {
+                            crate::klog_warn!(
+                                "LIFECYCLE",
+                                "Failed to refresh active card after wake: {}",
+                                e
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    if let Ok(data) = app.anki.get_deck_list_data() {
+                        let deck_changed = app.deck_view.state.decks != data.decks
+                            || app.deck_view.state.total_due != data.total_due
+                            || app.deck_view.state.studied_today != data.studied_today;
+                        if deck_changed {
+                            app.deck_view.state.set_data(
+                                data.decks,
+                                data.total_due,
+                                data.studied_today,
+                            );
+                            app.deck_view.queue_redraw_all();
+                        }
+                    }
+                    None
+                }
+            }
+            Err(e) => {
+                if app.resume_retry_attempts < MAX_RESUME_OPEN_RETRIES {
+                    app.resume_retry_attempts += 1;
+                    crate::klog_warn!(
+                        "LIFECYCLE",
+                        "Reopening collection after wake failed (retry {}/{}): {}",
+                        app.resume_retry_attempts,
+                        MAX_RESUME_OPEN_RETRIES,
+                        e
+                    );
+                    app.pending_resume_retry_timer = Some(g_timeout_add(
+                        RESUME_OPEN_RETRY_MS,
+                        on_resume_retry_timeout,
+                        ptr::null_mut(),
+                    ));
+                } else {
+                    app.resume_retry_attempts = 0;
+                    crate::klog_error!(
+                        "LIFECYCLE",
+                        "Reopening collection after wake failed permanently: {}",
+                        e
+                    );
+                }
+                None
+            }
+        }
+    })
+    .flatten();
+
+    if let Some(adv) = resume_adv {
+        apply_advance_result(adv);
+    }
+}
+
 unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
     let events: Vec<DeviceLifecycleEvent> = LIFECYCLE_EVENTS
         .get_or_init(|| Mutex::new(VecDeque::new()))
@@ -160,6 +367,10 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
         match ev {
             DeviceLifecycleEvent::SuspendStorage => {
                 let did_suspend = with_app(|app| {
+                    if let Some(id) = app.pending_resume_retry_timer.take() {
+                        g_source_remove(id);
+                    }
+                    app.resume_retry_attempts = 0;
                     if app.storage_suspended && !app.anki.is_open() {
                         return false;
                     }
@@ -184,7 +395,6 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                     }
                     app.suspended_col_stamp = CollectionFileStamp::from_path(&col_path);
                     app.storage_suspended = true;
-                    app.storage_suspended_flag.store(true, Ordering::Release);
                     true
                 })
                 .unwrap_or(false);
@@ -193,143 +403,7 @@ unsafe extern "C" fn on_lifecycle_event_idle(_data: gpointer) -> gboolean {
                 }
             }
             DeviceLifecycleEvent::ResumeStorage => {
-                let resume_adv = with_app(|app| {
-                    if !app.storage_suspended || app.anki.is_open() || app.sync_rx.is_some() {
-                        return None;
-                    }
-                    let (col_path, media_dir, media_db) =
-                        app.config.get_resolved_collection_paths();
-                    if !col_path.exists() {
-                        app.storage_suspended = false;
-                        app.storage_suspended_flag.store(false, Ordering::Release);
-                        app.suspended_col_stamp = None;
-                        crate::klog_info!(
-                            "LIFECYCLE",
-                            "Storage resumed, collection not yet present at {:?}",
-                            col_path
-                        );
-                        return None;
-                    }
-                    let current_stamp = CollectionFileStamp::from_path(&col_path);
-                    let col_changed = match (app.suspended_col_stamp.take(), current_stamp) {
-                        (Some(prev), Some(curr)) => prev != curr,
-                        _ => true,
-                    };
-                    let saved_elapsed = app.suspended_card_elapsed_ms;
-                    app.suspended_card_elapsed_ms = 0;
-
-                    crate::klog_info!("LIFECYCLE", "Storage resumed: reopening {:?}...", col_path);
-                    match app.anki.open_collection(&col_path, &media_dir, &media_db) {
-                        Ok(()) => {
-                            app.storage_suspended = false;
-                            app.storage_suspended_flag.store(false, Ordering::Release);
-                            let on_review =
-                                gtk_notebook_get_current_page(app.notebook) == PAGE_REVIEW;
-                            if let (true, Some(active_cid)) =
-                                (on_review, app.review_view.active_card_id)
-                            {
-                                if !col_changed {
-                                    match app.anki.try_resume_active_card(
-                                        active_cid,
-                                        app.review_view.prefetched_card_id,
-                                        saved_elapsed,
-                                    ) {
-                                        Ok(ResumeCardOutcome::KeepRendered {
-                                            counts,
-                                            intervals,
-                                            can_undo,
-                                            deck_name,
-                                            prefetched_still_valid,
-                                        }) => {
-                                            app.review_view.counts = counts;
-                                            app.review_view.intervals = intervals;
-                                            app.review_view.can_undo = can_undo;
-                                            app.review_view.deck_name = deck_name;
-                                            if !prefetched_still_valid {
-                                                app.review_view.prefetched_card_id = None;
-                                            }
-                                            app.review_view.queue_redraw_bars();
-                                            if app.review_view.stage == ReviewStage::Unflipped {
-                                                app.review_view
-                                                    .timer
-                                                    .resume(callbacks::on_focus_timer_tick);
-                                            }
-                                            crate::klog_info!(
-                                                "LIFECYCLE",
-                                                "Instant wake: kept rendered card {} (stage={:?}, prefetch_valid={})",
-                                                active_cid,
-                                                app.review_view.stage,
-                                                prefetched_still_valid
-                                            );
-                                            return None;
-                                        }
-                                        Ok(ResumeCardOutcome::Rerender(adv)) => {
-                                            if let Ok(data) = app.anki.get_deck_list_data() {
-                                                app.deck_view.state.set_data(
-                                                    data.decks,
-                                                    data.total_due,
-                                                    data.studied_today,
-                                                );
-                                            }
-                                            app.deck_view.queue_redraw_all();
-                                            return Some(*adv);
-                                        }
-                                        Err(e) => {
-                                            crate::klog_warn!(
-                                                "LIFECYCLE",
-                                                "Failed to resume active card after wake: {}",
-                                                e
-                                            );
-                                            return None;
-                                        }
-                                    }
-                                }
-                                if let Ok(data) = app.anki.get_deck_list_data() {
-                                    app.deck_view.state.set_data(
-                                        data.decks,
-                                        data.total_due,
-                                        data.studied_today,
-                                    );
-                                }
-                                app.deck_view.queue_redraw_all();
-                                match app.anki.refresh_current_immediate() {
-                                    Ok(adv) => Some(adv),
-                                    Err(e) => {
-                                        crate::klog_warn!(
-                                            "LIFECYCLE",
-                                            "Failed to refresh active card after wake: {}",
-                                            e
-                                        );
-                                        None
-                                    }
-                                }
-                            } else {
-                                if let Ok(data) = app.anki.get_deck_list_data() {
-                                    app.deck_view.state.set_data(
-                                        data.decks,
-                                        data.total_due,
-                                        data.studied_today,
-                                    );
-                                }
-                                app.deck_view.queue_redraw_all();
-                                None
-                            }
-                        }
-                        Err(e) => {
-                            crate::klog_error!(
-                                "LIFECYCLE",
-                                "Reopening collection after wake failed: {}",
-                                e
-                            );
-                            None
-                        }
-                    }
-                })
-                .flatten();
-
-                if let Some(adv) = resume_adv {
-                    apply_advance_result(adv);
-                }
+                attempt_resume_storage();
             }
         }
     }
@@ -402,8 +476,11 @@ unsafe fn reopen_collection_and_refresh_decks() {
             if let Err(e) = app.anki.open_collection(&col_path, &media_dir, &media_db) {
                 crate::klog_error!("SYNC", "Failed to reopen collection after sync: {}", e);
             } else {
+                if let Some(id) = app.pending_resume_retry_timer.take() {
+                    g_source_remove(id);
+                }
                 app.storage_suspended = false;
-                app.storage_suspended_flag.store(false, Ordering::Release);
+                app.resume_retry_attempts = 0;
                 app.suspended_col_stamp = None;
                 if let Ok(data) = app.anki.get_deck_list_data() {
                     app.deck_view

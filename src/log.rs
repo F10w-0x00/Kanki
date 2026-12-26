@@ -168,11 +168,12 @@ pub struct SessionLogger {
     max_bytes: usize,
     ring: VecDeque<u8>,
     ram_log_path: Option<PathBuf>,
+    ram_log_file: Option<fs::File>,
     ram_written_bytes: usize,
     persistent_dir: Option<PathBuf>,
     has_rotated_session: bool,
     dirty: bool,
-    mirror_stderr: bool,
+    mirror_stderr_level: Option<LogLevel>,
 }
 
 impl SessionLogger {
@@ -189,12 +190,24 @@ impl SessionLogger {
             max_bytes: cap,
             ring: VecDeque::with_capacity(cap.min(16 * 1024)),
             ram_log_path,
+            ram_log_file: None,
             ram_written_bytes: 0,
             persistent_dir,
             has_rotated_session: false,
             dirty: false,
-            mirror_stderr,
+            mirror_stderr_level: if mirror_stderr {
+                Some(LogLevel::Debug)
+            } else {
+                None
+            },
         }
+    }
+
+    /// Cap which log levels mirror to `stderr` (keeping `/tmp/kanki_stdio.log` bounded on Kindle
+    /// while still capturing every `ERROR` / panic line).
+    pub fn with_stderr_level(mut self, level: Option<LogLevel>) -> Self {
+        self.mirror_stderr_level = level;
+        self
     }
 
     pub fn in_memory(max_level: LogLevel) -> Self {
@@ -251,18 +264,24 @@ impl SessionLogger {
             return;
         };
         if self.ram_written_bytes + line_bytes.len() <= self.max_bytes {
-            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+            if self.ram_log_file.is_none() {
+                self.ram_log_file = OpenOptions::new().create(true).append(true).open(path).ok();
+            }
+            if let Some(ref mut f) = self.ram_log_file {
                 if f.write_all(line_bytes).is_ok() {
                     self.ram_written_bytes += line_bytes.len();
                     return;
                 }
             }
+            self.ram_log_file = None;
         }
         // Rewrite RAM log cleanly from bounded ring when crossing `max_bytes`
         let snapshot = self.ring_bytes();
+        self.ram_log_file = None;
         if let Ok(mut f) = fs::File::create(path) {
             if f.write_all(&snapshot).is_ok() {
                 self.ram_written_bytes = snapshot.len();
+                self.ram_log_file = Some(f);
             }
         }
     }
@@ -275,7 +294,7 @@ impl SessionLogger {
         let bytes = line.as_bytes();
         self.push_line_bytes(bytes);
         self.write_to_ram_log(bytes);
-        if self.mirror_stderr {
+        if self.mirror_stderr_level.is_some_and(|max| level <= max) {
             let _ = std::io::stderr().write_all(bytes);
         }
         if level == LogLevel::Error {
@@ -359,7 +378,12 @@ pub fn init_runtime_logger() {
         None
     };
     let persistent_dir = Some(resolve_persistent_log_dir());
-    let logger = SessionLogger::new(level, MAX_LOG_BYTES, ram_path, persistent_dir, true);
+    let stderr_level = match std::env::var("KANKI_STDERR_LOG").ok().as_deref() {
+        Some("1" | "true" | "TRUE") => Some(LogLevel::Debug),
+        _ => Some(LogLevel::Error),
+    };
+    let logger = SessionLogger::new(level, MAX_LOG_BYTES, ram_path, persistent_dir, false)
+        .with_stderr_level(stderr_level);
 
     if let Err(rejected) = GLOBAL_LOGGER.set(Mutex::new(logger)) {
         if let (Ok(mut guard), Ok(new_logger)) = (global_logger().lock(), rejected.into_inner()) {

@@ -13,8 +13,7 @@ use crate::ffi::eink::{
     send_mxcfb_update, UPDATE_MODE_FULL, UPDATE_MODE_PARTIAL, WAVEFORM_MODE_GC16,
 };
 use crate::logic::{
-    format_kindle_keyboard_open_arg, parse_lipc_lifecycle_event, should_dispatch_lifecycle_event,
-    DeviceLifecycleEvent,
+    format_kindle_keyboard_open_arg, parse_lipc_signal, DeviceLifecycleEvent, HardwareSuspendMask,
 };
 use crate::posix::spawn_detached_quiet;
 
@@ -44,7 +43,10 @@ impl Drop for LipcWatcher {
 
 /// Start background `lipc-wait-event` watchers for Kindle sleep/screensaver (`powerd`)
 /// and USB mass-storage export (`volumd`) when running on a Kindle device.
-pub fn start_lifecycle_watchers<F>(suspended_flag: Arc<AtomicBool>, on_event: F) -> LipcWatcher
+pub fn start_lifecycle_watchers<F>(
+    suspend_mask: Arc<HardwareSuspendMask>,
+    on_event: F,
+) -> LipcWatcher
 where
     F: Fn(DeviceLifecycleEvent) + Send + Sync + 'static,
 {
@@ -75,27 +77,23 @@ where
                 children.push(child);
                 if let Some(out) = stdout {
                     let cb = Arc::clone(&callback);
-                    let suspended = Arc::clone(&suspended_flag);
+                    let mask = Arc::clone(&suspend_mask);
                     let src_name = source.to_string();
                     thread::spawn(move || {
                         crate::klog_info!("LIPC", "Listening for {} ({})", src_name, events);
                         let reader = BufReader::new(out);
                         for line in reader.lines().map_while(Result::ok) {
-                            if let Some(ev) = parse_lipc_lifecycle_event(&line) {
-                                if !should_dispatch_lifecycle_event(
-                                    suspended.load(Ordering::Acquire),
-                                    ev,
-                                ) {
-                                    continue;
+                            if let Some(sig) = parse_lipc_signal(&line) {
+                                if let Some(ev) = mask.apply(sig) {
+                                    crate::klog_info!(
+                                        "LIPC",
+                                        "Event from {}: {:?} ({})",
+                                        src_name,
+                                        ev,
+                                        line.trim()
+                                    );
+                                    cb(ev);
                                 }
-                                crate::klog_info!(
-                                    "LIPC",
-                                    "Event from {}: {:?} ({})",
-                                    src_name,
-                                    ev,
-                                    line.trim()
-                                );
-                                cb(ev);
                             }
                         }
                     });

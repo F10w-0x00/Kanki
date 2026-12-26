@@ -215,18 +215,18 @@ console.log('[PASS] Test 3: Font size defaults to 42px, clamps within [28, 54], 
 
 // Test 4: Atomic single-frame reveal + Card-ID verified 4-slot pipeline
 env.engine.renderImmediate({
-    current: { card_id: 101, question_html: 'Q101', answer_html: 'A101', css: '.c101{}' },
+    current: { card_id: 101, question_html: 'Q101 \\(x\\)', answer_html: 'A101 \\(y\\)', css: '.c101{}' },
     next: { card_id: 102, question_html: 'Q102', answer_html: 'A102', css: '.c102{}' }
 });
 assert.strictEqual(env.visibilitySnapshots[0], 'hidden', 'Front must stay hidden while MathJax typesets to avoid 2-frame ghosting');
 assert.strictEqual(env.elements['card-a-front'].style.visibility, 'visible', 'Front must become visible once MathJax finishes');
 assert.strictEqual(env.engine.getState().activeCardId, 101);
-assert.strictEqual(env.elements['card-a-front'].innerHTML, 'Q101');
+assert.strictEqual(env.elements['card-a-front'].innerHTML, 'Q101 \\(x\\)');
 assert.strictEqual(env.elements['card-note-style'].textContent, '.c101{}');
 
 env.engine.flipToAnswer();
 assert.strictEqual(env.engine.getState().isFlipped, true);
-assert.strictEqual(env.elements['card-a-back'].innerHTML, 'A101');
+assert.strictEqual(env.elements['card-a-back'].innerHTML, 'A101 \\(y\\)');
 assert.strictEqual(env.elements['slot-a-back'].className, 'slot-viewport group-a');
 
 env.flushTimers();
@@ -618,4 +618,29 @@ assert.ok(fxEnv.elements['card-a-front'].innerHTML.indexOf('[\u56fe\u7247]') !==
 assert.strictEqual(fxEnv.elements['card-a-front'].innerHTML.indexOf('<img'), -1);
 console.log('[PASS] Test 16: Synthetic full-card STEM fixtures (cloze, \\ce + $, CJK Ext B, table/code, disabled img) pass.');
 
-console.log('=== ALL 16 CARD ENGINE UNIT TESTS PASSED ===');
+// Test 17: Plain non-math cards bypass MathJax queue completely while TeX/mhchem cards invoke MathJax
+var fastEnv = createMockEnv();
+var queueCalls = 0;
+var fastOrigQueue = fastEnv.sandbox.MathJax.Hub.Queue;
+fastEnv.sandbox.MathJax.Hub.Queue = function (task, cb) {
+    queueCalls++;
+    fastOrigQueue(task, cb);
+};
+fastEnv.engine.renderImmediate({
+    current: { card_id: 901, question_html: '<b>Plain vocabulary card</b> ($5-$10)', answer_html: 'No formulas here', css: '' },
+    next: null
+});
+fastEnv.flushTimers();
+assert.strictEqual(queueCalls, 0, 'Plain non-math cards must bypass MathJax.Hub.Queue completely');
+assert.strictEqual(fastEnv.elements['card-a-front'].style.visibility, 'visible');
+assert.strictEqual(fastEnv.elements['card-a-back'].style.visibility, 'visible');
+
+fastEnv.engine.renderImmediate({
+    current: { card_id: 902, question_html: 'Reaction \\ce{H2O}', answer_html: '\\[E=mc^2\\]', css: '' },
+    next: null
+});
+fastEnv.flushTimers();
+assert.strictEqual(queueCalls, 2, 'TeX/mhchem front and back must both invoke MathJax.Hub.Queue');
+console.log('[PASS] Test 17: Plain non-math cards bypass MathJax queue (0 calls) while TeX/mhchem cards invoke MathJax.');
+
+console.log('=== ALL 17 CARD ENGINE UNIT TESTS PASSED ===');

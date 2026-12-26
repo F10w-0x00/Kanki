@@ -2,7 +2,7 @@
 //! Supports configurable `focus_timer_secs` (default 20s, 0 = disabled) and
 //! `refresh_interval_cards` (default 20 cards, 0 = manual only) to keep E-Ink crisp.
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::i18n::UiLang;
@@ -432,43 +432,50 @@ pub fn path_to_file_uri(path: &Path) -> String {
     }
 }
 
-/// Read the embedded TrueType/OpenType family name (preferring NameID 16 over NameID 1).
+/// Read the embedded TrueType/OpenType family name (preferring NameID 16 over NameID 1)
+/// using streaming header/table reads so large 15-25 MB CJK fonts never allocate whole-file buffers.
 pub fn read_ttf_family_name(path: &Path) -> Option<String> {
-    let data = fs::read(path).ok()?;
-    if data.len() < 12 {
-        return None;
-    }
-    let sig = &data[0..4];
+    const MAX_SFNT_TABLES: usize = 128;
+    const MAX_NAME_TABLE_BYTES: usize = 256 * 1024;
+
+    let mut file = fs::File::open(path).ok()?;
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    let sig = &header[0..4];
     if sig != b"\x00\x01\x00\x00" && sig != b"OTTO" {
         return None;
     }
-    let num_tables = u16::from_be_bytes([data[4], data[5]]) as usize;
-    let mut name_tbl: Option<&[u8]> = None;
+    let num_tables = (u16::from_be_bytes([header[4], header[5]]) as usize).min(MAX_SFNT_TABLES);
+    let mut records = vec![0u8; num_tables * 16];
+    file.read_exact(&mut records).ok()?;
+
+    let mut name_loc: Option<(u64, usize)> = None;
     for i in 0..num_tables {
-        let off = 12 + i * 16;
-        if off + 16 > data.len() {
-            break;
-        }
-        if &data[off..off + 4] == b"name" {
-            let tbl_off =
-                u32::from_be_bytes([data[off + 8], data[off + 9], data[off + 10], data[off + 11]])
-                    as usize;
+        let off = i * 16;
+        if &records[off..off + 4] == b"name" {
+            let tbl_off = u32::from_be_bytes([
+                records[off + 8],
+                records[off + 9],
+                records[off + 10],
+                records[off + 11],
+            ]) as u64;
             let tbl_len = u32::from_be_bytes([
-                data[off + 12],
-                data[off + 13],
-                data[off + 14],
-                data[off + 15],
+                records[off + 12],
+                records[off + 13],
+                records[off + 14],
+                records[off + 15],
             ]) as usize;
-            name_tbl = tbl_off
-                .checked_add(tbl_len)
-                .and_then(|end| data.get(tbl_off..end));
+            if (6..=MAX_NAME_TABLE_BYTES).contains(&tbl_len) {
+                name_loc = Some((tbl_off, tbl_len));
+            }
             break;
         }
     }
-    let tbl = name_tbl?;
-    if tbl.len() < 6 {
-        return None;
-    }
+    let (tbl_off, tbl_len) = name_loc?;
+    file.seek(SeekFrom::Start(tbl_off)).ok()?;
+    let mut tbl = vec![0u8; tbl_len];
+    file.read_exact(&mut tbl).ok()?;
+
     let count = u16::from_be_bytes([tbl[2], tbl[3]]) as usize;
     let str_off = u16::from_be_bytes([tbl[4], tbl[5]]) as usize;
 
@@ -648,10 +655,11 @@ pub fn resolve_font_overrides(install_dir: &Path, cfg: &AppConfig) -> FontOverri
 
 impl FontOverridePaths {
     pub fn all_fontconfig_files(&self) -> Vec<PathBuf> {
+        // Native GTK2/Cairo chrome never uses italic; WebView still loads `sans_italic`
+        // directly via `@font-face` in `build_webview_font_css()`.
         let mut files = Vec::new();
         for p in [
             &self.sans_regular,
-            &self.sans_italic,
             &self.sans_bold,
             &self.mono_regular,
             &self.mono_bold,
@@ -911,9 +919,17 @@ mod tests {
 
         let css = discovered.build_webview_font_css();
         assert!(css.contains("'Kanki User Sans'"));
+        assert!(css.contains("font-style: italic;"));
         assert!(css.contains("'Kanki User Mono'"));
         assert!(css.contains("'Kanki User CJK'"));
         assert!(css.contains("My%20CJK%20Ming.ttf"));
+        let fc_files = discovered.all_fontconfig_files();
+        assert!(
+            !fc_files.contains(&sans_ital),
+            "unused italic face should be skipped from GTK2 Fontconfig registration"
+        );
+        assert!(fc_files.contains(&sans_reg));
+        assert!(fc_files.contains(&mono_bold));
 
         // Explicit config.ini path takes precedence over user_fonts/ auto-discovery
         cfg.font_sans_path = "ExplicitSans.ttf".to_string();
